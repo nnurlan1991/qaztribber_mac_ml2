@@ -1,0 +1,6 @@
+gigaam[torch] @ git+https://github.com/salute-developers/GigaAM.git
+onnx==1.19.*
+onnxruntime==1.23.*
+numpy==2.*
+soundfile
+datasets

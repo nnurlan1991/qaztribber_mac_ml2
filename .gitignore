@@ -16,3 +16,4 @@ DerivedData/
 .DS_Store
 scripts/release.env
 __pycache__/
+Packages/GigaKit/Frameworks/
