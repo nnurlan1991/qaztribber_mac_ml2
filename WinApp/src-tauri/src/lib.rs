@@ -39,8 +39,38 @@ fn save_text(path: String, content: String) -> Result<(), String> {
     std::fs::write(&path, data).map_err(|e| e.to_string())
 }
 
+/// Журнал запуска и сбоев: %LOCALAPPDATA%\kz.aidilab.qaztribberlight\qaztribberlight.log.
+/// Окно без консоли закрывается молча, поэтому всё важное пишется сюда.
+pub fn log_line(msg: &str) {
+    use std::io::Write;
+    let dir = paths::base();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("qaztribberlight.log")) {
+        let _ = writeln!(f, "{} {msg}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    }
+}
+
+/// Ошибка, после которой работать нельзя: в журнал и в окно сообщения.
+fn fatal(msg: &str) {
+    log_line(msg);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let text = wide(&format!("{msg}\n\nЖурнал: {}", paths::base().join("qaztribberlight.log").display()));
+        let title = wide("QaztribberLight");
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+    }
+    #[cfg(not(windows))]
+    eprintln!("{msg}");
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    std::panic::set_hook(Box::new(|info| {
+        fatal(&format!("Сбой программы: {info}\n{}", std::backtrace::Backtrace::force_capture()));
+    }));
+    log_line(&format!("Запуск QaztribberLight {} ({})", env!("CARGO_PKG_VERSION"), std::env::consts::OS));
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -52,6 +82,7 @@ pub fn run() {
             app.manage(updater::UpdaterState::default());
             auth::on_start(&handle);
             updater::start_periodic_checks(handle);
+            log_line("Окно создано");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -79,6 +110,8 @@ pub fn run() {
             updater::update_check,
             updater::update_install,
         ])
-        .run(tauri::generate_context!())
-        .expect("ошибка запуска QaztribberLight");
+        .run(tauri::generate_context!());
+    if let Err(e) = result {
+        fatal(&format!("Не удалось запустить QaztribberLight: {e}"));
+    }
 }
