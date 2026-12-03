@@ -25,17 +25,30 @@ struct QaztribberLiteApp: App {
     @NSApplicationDelegateAdaptor(LiteAppDelegate.self) private var delegate
     @StateObject private var model = LiteModel.shared
     @StateObject private var auth = AuthModel.shared
+    @StateObject private var updater = Updater.shared
 
     var body: some Scene {
         Window("Qaztribber Native", id: "main") {
             RootView()
                 .environmentObject(model)
                 .environmentObject(auth)
+                .environmentObject(updater)
                 .frame(minWidth: 860, minHeight: 540)
+                .onAppear { updater.startPeriodicChecks() }
+                .alert(updater.checkMessage ?? "", isPresented: Binding(
+                    get: { updater.checkMessage != nil }, set: { if !$0 { updater.checkMessage = nil } })) {
+                    if updater.available != nil, auth.state == .approved, updater.state.failedMessage == nil {
+                        Button("Обновить") { updater.install() }
+                        Button("Позже", role: .cancel) {}
+                    } else {
+                        Button("OK", role: .cancel) {}
+                    }
+                }
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
+                Button("Проверить обновления…") { Task { await updater.check(manual: true) } }
                 if let email = auth.session?.email, auth.state != .signedOut {
                     Button("Выйти из аккаунта (\(email))") { auth.signOut() }
                 }
@@ -48,6 +61,8 @@ struct QaztribberLiteApp: App {
 
 struct MainView: View {
     @EnvironmentObject private var model: LiteModel
+    @EnvironmentObject private var updater: Updater
+    @State private var confirmUpdate = false
     @State private var dropTargeted = false
 
     var body: some View {
@@ -109,6 +124,7 @@ struct MainView: View {
             .help(model.isRecording ? "Остановить запись (⌘R)" : "Записать с микрофона (⌘R)")
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            updateButton
             if model.isRecording {
                 HStack(spacing: 6) {
                     Image(systemName: "record.circle.fill").foregroundStyle(.red)
@@ -130,6 +146,44 @@ struct MainView: View {
             .help("Поставить в очередь все нераспознанные файлы")
         }
     }
+}
+
+extension MainView {
+    /// Кнопка появляется, только когда на GitHub есть версия новее.
+    @ViewBuilder var updateButton: some View {
+        switch updater.state {
+        case .downloading, .installing:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(updater.state == .downloading ? "Скачивание обновления…" : "Установка…").foregroundStyle(.secondary)
+            }
+        default:
+            if let release = updater.available {
+                Button { confirmUpdate = true } label: {
+                    Label("Обновить до \(release.version)", systemImage: "arrow.down.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .help(updater.state.failedMessage ?? "Скачать и установить версию \(release.version)")
+                .confirmationDialog("Обновить до версии \(release.version)?", isPresented: $confirmUpdate) {
+                    Button("Обновить и перезапустить") { updater.install() }
+                    Button("Позже", role: .cancel) {}
+                } message: {
+                    Text(updateMessage(release))
+                }
+            }
+        }
+    }
+
+    private func updateMessage(_ release: Updater.Release) -> String {
+        var text = release.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let err = updater.state.failedMessage { text = "Прошлая попытка: \(err)\n\n" + text }
+        if model.isBusy { text += "\n\nИдёт распознавание: оно будет прервано, результат незаконченных файлов не сохранится." }
+        return text + "\n\nПриложение закроется и откроется уже новой версией. Модель скачивать заново не нужно."
+    }
+}
+
+extension Updater.State {
+    var failedMessage: String? { if case .failed(let m) = self { m } else { nil } }
 }
 
 // MARK: - Список файлов

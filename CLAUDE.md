@@ -20,6 +20,7 @@
 | `LiteApp/Sources/QaztribberLite/LiteModel.swift` | список файлов, очередь (строго по одному), микрофон, экспорт TXT/SRT, выгрузка модели после 120 с простоя |
 | `LiteApp/Sources/QaztribberLite/Auth.swift` | вход Firebase через REST (email/пароль, Google через VPS), одобрение `users/{uid}.approved` |
 | `LiteApp/Sources/QaztribberLite/GateViews.swift` | экраны: вход → «ожидает одобрения» → скачивание модели → приложение |
+| `LiteApp/Sources/QaztribberLite/Updater.swift` | автообновление: GitHub Releases (теги `vX.Y.Z` с DMG, `model-vN` пропускаются), кнопка «Обновить до X» в тулбаре, меню «Проверить обновления…»; DMG монтируется, .app проверяется (bundle id, версия, codesign), фоновый sh-скрипт после выхода меняет .app и запускает новую |
 | `LiteApp/Sources/QaztribberLite/ModelDownloader.swift` | скачивание модели: зеркала, 5 попыток, докачка Range, sha256 |
 | `LiteApp/build_app.sh`, `make_dmg.sh`, `VERSION` | сборка .app (ad-hoc подпись) и DMG; версия в `LiteApp/VERSION` |
 | `LiteApp/Resources/AppIcon.icns` | иконка: иконка QazTriber, перекрашенная в жёлтый |
@@ -60,7 +61,7 @@ cd Packages/GigaKit && swift build -c release --product gigakit-dev
 
 ## Релизы и сайт
 
-- Репозиторий `https://github.com/nnurlan1991/qaztribber_mac_ml2` (main). Релиз: поднять `LiteApp/VERSION` → `LiteApp/make_dmg.sh` → тег `vX.Y.Z` → `gh release create` с ассетом `QaztribberNative_macOS_arm64.dmg` (имя без версии, ссылка `releases/latest/download/...` стабильна).
+- Репозиторий `https://github.com/nnurlan1991/qaztribber_mac_ml2` (main). Релиз: поднять `LiteApp/VERSION` → `LiteApp/make_dmg.sh` → тег `vX.Y.Z` → `gh release create` с ассетом `QaztribberNative_macOS_arm64.dmg` (имя без версии, ссылка `releases/latest/download/...` стабильна). Приложения от 1.0.2 сами находят релиз и предлагают обновиться, поэтому релиз должен быть не draft/prerelease и иметь DMG с этим именем.
 - Сайт `https://qaztribber.aidi-lab.kz`, страница продукта `/macos/`. Сервер `ssh -i ~/.ssh/ai_project1 ai@46.224.176.8`, webroot `/var/www/qaztribber/` (две «b»), nginx `/etc/nginx/sites-enabled/qaztribber.aidi-lab.kz`. Исходник страницы: `site/macos/index.html`.
 - Приложение не подписано Apple Developer ID. После установки: `xattr -cr "/Applications/Qaztribber Native.app"`.
 

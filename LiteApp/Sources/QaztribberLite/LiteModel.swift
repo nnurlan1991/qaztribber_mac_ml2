@@ -104,6 +104,7 @@ final class LiteModel: ObservableObject {
 
     var selected: FileItem? { items.first { $0.id == selection } }
     var isWorking: Bool { worker != nil }
+    var isBusy: Bool { items.contains { $0.status == .queued || $0.status == .processing } }
     var pendingCount: Int { items.filter { $0.status == .added || $0.status == .failed || $0.status == .cancelled }.count }
 
     func text(of item: FileItem) -> String { item.transcript?.text(showRaw ? "raw" : "e2e") ?? "" }
