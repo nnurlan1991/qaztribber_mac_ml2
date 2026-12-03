@@ -32,10 +32,12 @@ jobs:
           cargo build --release -p giga_engine --bin giga-cli
           cp ort/runtimes/win-x64/native/onnxruntime.dll target/release/
           for f in example long_example; do target/release/giga-cli.exe model $f.wav > dyn_$f.txt; cat dyn_$f.txt; done
+          for i in 1 2; do target/release/giga-cli.exe model example.wav | grep e2e; done
       - name: Статическая сборка ort
         run: |
           sed -i 's/^ort = { version = "=2.0.0-rc.15", default-features = false.*/ort = "=2.0.0-rc.15"/' engine/Cargo.toml
-          grep -n "^ort" engine/Cargo.toml
+          sed -i 's/#\[cfg(windows)\]/#[cfg(any())]/; s/#\[cfg(not(windows))\]/#[cfg(all())]/' engine/src/onnx.rs
+          grep -n "^ort" engine/Cargo.toml; grep -n "cfg(" engine/src/onnx.rs
           cargo build --release -p giga_engine --bin giga-cli --target-dir target_static
           for f in example long_example; do target_static/release/giga-cli.exe model $f.wav > st_$f.txt; cat st_$f.txt; done
       - name: Сравнение
