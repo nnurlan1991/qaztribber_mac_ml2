@@ -1,0 +1,74 @@
+# Сборка QaztribberLight для Windows x64.
+# - Ручной запуск и пуш с изменениями WinApp: установщик в артефактах сборки, для проверки.
+# - Публикация релиза vX.Y.Z (обычно с DMG Mac-версии): установщик собирается с версией
+#   из тега и прикрепляется к тому же релизу под постоянным именем, на которое смотрят
+#   автообновление и кнопка на сайте.
+name: Windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["WinApp/**", ".github/workflows/windows.yml"]
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: WinApp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: WinApp
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Версия
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            VERSION="${{ github.event.release.tag_name }}"; VERSION="${VERSION#v}"
+          else
+            VERSION="$(tr -d '[:space:]' < ../LiteApp/VERSION)"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          sed -i "0,/^version = .*/s//version = \"$VERSION\"/" src-tauri/Cargo.toml
+          grep -m1 '^version' src-tauri/Cargo.toml
+
+      - name: Зависимости
+        run: npm ci
+
+      - name: Сборка установщика
+        run: npx tauri build --bundles nsis
+
+      - name: Установщик под постоянным именем
+        run: |
+          ls -la target/release target/release/bundle/nsis
+          echo "DLL рядом с exe:"; ls target/release/*.dll 2>/dev/null || echo "нет"
+          cp target/release/bundle/nsis/*-setup.exe QaztribberLight_Windows_x64_setup.exe
+          ls -la QaztribberLight_Windows_x64_setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QaztribberLight-${{ env.VERSION }}-windows-x64
+          path: WinApp/QaztribberLight_Windows_x64_setup.exe
+
+      - name: Прикрепить к релизу
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" QaztribberLight_Windows_x64_setup.exe --clobber

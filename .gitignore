@@ -19,3 +19,8 @@ __pycache__/
 Packages/GigaKit/Frameworks/
 graphify-out/
 App/
+
+# QaztribberLight (Windows)
+WinApp/target/
+WinApp/node_modules/
+WinApp/src-tauri/gen/

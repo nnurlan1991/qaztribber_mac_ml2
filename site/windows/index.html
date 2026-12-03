@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QaztribberLight для Windows — лёгкая расшифровка речи</title>
+  <meta name="description" content="QaztribberLight: лёгкое приложение для Windows. Локальная расшифровка казахской, русской и смешанной речи без облака." />
+  <link rel="icon" href="icon.png" />
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root {
+      --obsidian: #0d0b0c;
+      --surface: #151314;
+      --surface-2: #211f20;
+      --gold: #e6ca65;
+      --gold-dark: #996515;
+      --on-surface: #e7e1e2;
+      --muted: #97907e;
+      --border: rgba(255,255,255,0.08);
+    }
+    body {
+      font-family: -apple-system, 'Manrope', 'Inter', system-ui, sans-serif;
+      background: var(--obsidian);
+      color: var(--on-surface);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    body::before {
+      content: '';
+      position: fixed; inset: 0;
+      background:
+        radial-gradient(900px 600px at 15% -5%, rgba(230,202,101,0.08), transparent 60%),
+        radial-gradient(800px 500px at 95% 110%, rgba(153,101,21,0.06), transparent 55%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .wrap { position: relative; z-index: 1; max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+
+    /* Header */
+    header { padding: 28px 0; display: flex; align-items: center; justify-content: space-between; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand svg { width: 40px; height: 40px; }
+    .brand-name {
+      font-size: 22px; font-weight: 800; letter-spacing: -0.02em;
+      background: linear-gradient(90deg, var(--gold), var(--gold-dark));
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .brand-tag { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
+    .badge-offline {
+      padding: 6px 14px; border-radius: 99px;
+      background: rgba(143,212,122,0.12); color: #8fd47a;
+      font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+      border: 1px solid rgba(143,212,122,0.2);
+    }
+
+    /* Hero */
+    .hero { text-align: center; padding: 80px 0 60px; }
+    .hero h1 {
+      font-size: clamp(40px, 6vw, 72px);
+      font-weight: 800; letter-spacing: -0.03em;
+      line-height: 1.05; margin-bottom: 20px;
+    }
+    .hero h1 .gold {
+      background: linear-gradient(90deg, var(--gold), var(--gold-dark));
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .hero p {
+      font-size: clamp(16px, 2vw, 20px);
+      color: var(--muted); max-width: 620px; margin: 0 auto 40px;
+      line-height: 1.6;
+    }
+
+    /* Download buttons */
+    .downloads { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; margin-bottom: 20px; }
+    .dl-btn {
+      display: flex; align-items: center; gap: 14px;
+      padding: 18px 28px; border-radius: 14px;
+      background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);
+      color: #1a1206; text-decoration: none;
+      font-size: 16px; font-weight: 700;
+      box-shadow: 0 8px 24px rgba(153,101,21,0.3), inset 0 1px 0 rgba(255,255,255,0.3);
+      transition: transform 0.15s, box-shadow 0.15s;
+      min-width: 200px;
+    }
+    .dl-btn:hover { transform: translateY(-2px); box-shadow: 0 12px 32px rgba(153,101,21,0.4), inset 0 1px 0 rgba(255,255,255,0.4); }
+    .dl-btn:active { transform: translateY(0); }
+    .dl-btn svg { width: 28px; height: 28px; flex-shrink: 0; }
+    .dl-btn .label { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+    .dl-btn .platform { font-size: 14px; opacity: 0.7; font-weight: 600; }
+    .dl-btn.secondary {
+      background: var(--surface-2); color: var(--on-surface);
+      border: 1px solid var(--border);
+      box-shadow: none;
+    }
+    .dl-btn.secondary:hover { background: rgba(255,255,255,0.06); box-shadow: 0 8px 20px rgba(0,0,0,0.3); }
+    .dl-hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
+    .dl-detected { font-size: 14px; color: var(--gold); margin-bottom: 24px; font-weight: 600; }
+
+    /* Features */
+    .features { padding: 80px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; }
+    .feature {
+      padding: 32px; border-radius: 18px;
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+    }
+    .feature-icon {
+      width: 48px; height: 48px; border-radius: 12px;
+      background: rgba(230,202,101,0.1);
+      display: flex; align-items: center; justify-content: center;
+      margin-bottom: 16px;
+    }
+    .feature-icon svg { width: 24px; height: 24px; }
+    .feature h3 { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
+    .feature p { font-size: 14px; color: var(--muted); line-height: 1.6; }
+
+    /* How it works */
+    .how { padding: 60px 0; text-align: center; }
+    .how h2 { font-size: clamp(28px, 4vw, 40px); font-weight: 800; letter-spacing: -0.02em; margin-bottom: 40px; }
+    .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 32px; }
+    .step { text-align: center; }
+    .step-num {
+      width: 56px; height: 56px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--gold), var(--gold-dark));
+      color: #1a1206; display: flex; align-items: center; justify-content: center;
+      font-size: 24px; font-weight: 800; margin: 0 auto 16px;
+    }
+    .step h4 { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+    .step p { font-size: 13px; color: var(--muted); line-height: 1.5; }
+
+    /* Footer */
+    footer { padding: 40px 0; border-top: 1px solid var(--border); text-align: center; }
+    footer p { font-size: 13px; color: var(--muted); }
+    footer a { color: var(--gold); text-decoration: none; }
+
+    @media (max-width: 640px) {
+      .hero { padding: 48px 0 40px; }
+      .downloads { flex-direction: column; align-items: center; }
+      .dl-btn { width: 100%; max-width: 320px; justify-content: center; }
+    }
+      .brand img { width: 44px; height: 44px; }
+    .crumbs { font-size: 13px; color: var(--muted); }
+    .crumbs a { color: var(--gold); text-decoration: none; }
+    .notice {
+      margin: 48px auto 0; padding: 20px 22px; max-width: 640px; text-align: left;
+      background: rgba(230,202,101,0.06); border: 1px solid rgba(230,202,101,0.15); border-radius: 12px;
+    }
+    .notice h3 { font-size: 15px; color: var(--gold); margin-bottom: 8px; }
+    .notice p { font-size: 13px; color: var(--muted); line-height: 1.6; margin-bottom: 10px; }
+    .cmd { display: flex; gap: 8px; align-items: stretch; }
+    .cmd code {
+      flex: 1; background: rgba(0,0,0,0.35); padding: 12px 14px; border-radius: 8px;
+      font-family: ui-monospace, monospace; font-size: 13px; color: var(--gold); user-select: all; overflow-x: auto; white-space: nowrap;
+    }
+    .cmd button {
+      padding: 0 16px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2);
+      color: var(--on-surface); font-weight: 600; cursor: pointer;
+    }
+    .req { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <img src="icon.png" alt="" />
+        <div>
+          <div class="brand-name">QaztribberLight</div>
+          <div class="brand-tag">Лёгкое приложение для Windows</div>
+        </div>
+      </div>
+      <span class="crumbs"><a href="/">← QazTriber</a></span>
+    </header>
+
+    <section class="hero">
+      <h1>Лёгкая расшифровка<br><span class="gold">прямо на Windows</span></h1>
+      <p>Без Python и без облака: казахская, русская и смешанная речь распознаётся на вашем компьютере, с пунктуацией и регистром. Та же модель и те же возможности, что у Qaztribber Native для Mac.</p>
+
+      <div class="downloads">
+        <a class="dl-btn" href="https://github.com/nnurlan1991/qaztribber_mac_ml2/releases/latest/download/QaztribberLight_Windows_x64_setup.exe">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5l7.5-1v7H3v-6zm0 13l7.5 1v-7H3v6zm8.5 1.1L21 21v-8.5h-9.5v7.1zm0-15.2v7.1H21V3l-9.5 1.4z"/></svg>
+          <div class="label"><span>Скачать для Windows</span><span class="platform">Windows 10 и 11 · 64 бит</span></div>
+        </a>
+      </div>
+      <p class="dl-hint">Установщик ~SIZE МБ · модель ~830 МБ скачивается один раз при первом запуске</p>
+      <p class="req">Windows 10 или 11 (x64), от 8 ГБ памяти · вход тем же аккаунтом, что и в QazTriber</p>
+    </section>
+
+    <section class="features">
+      <div class="feature">
+        <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#e6ca65" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
+        <h3>Быстро и легко</h3>
+        <p>Расшифровка в 10–20 раз быстрее длительности записи на обычном процессоре, без видеокарты. В простое модель выгружается из памяти сама.</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#e6ca65" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/></svg></div>
+        <h3>Полностью офлайн</h3>
+        <p>Аудио не покидает компьютер. Интернет нужен только для входа и одной загрузки модели.</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#e6ca65" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></div>
+        <h3>Очередь файлов</h3>
+        <p>Перетащите несколько файлов, прослушайте их встроенным плеером и запустите расшифровку: файлы обрабатываются по очереди.</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#e6ca65" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+        <h3>Аудио и видео</h3>
+        <p>WAV, MP3, M4A, FLAC, OGG, MP4, MOV и запись с микрофона. Результат в TXT или субтитрах SRT.</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#e6ca65" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg></div>
+        <h3>Пунктуация и языки</h3>
+        <p>Модель GigaAM Multilingual v2 сразу расставляет знаки препинания и заглавные буквы. Казахский, русский и другие языки.</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#e6ca65" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+        <h3>Общий аккаунт</h3>
+        <p>Вход тем же email или Google, что и в QazTriber. Новые аккаунты одобряет администратор.</p>
+      </div>
+    </section>
+
+    <section class="how">
+      <h2>Как начать</h2>
+      <div class="steps">
+        <div class="step"><div class="step-num">1</div><h4>Скачайте</h4><p>Установщик QaztribberLight_Windows_x64_setup.exe по кнопке выше</p></div>
+        <div class="step"><div class="step-num">2</div><h4>Установите</h4><p>Запустите его: права администратора не нужны</p></div>
+        <div class="step"><div class="step-num">3</div><h4>Войдите</h4><p>Тем же аккаунтом, что и в QazTriber, и дождитесь загрузки модели</p></div>
+      </div>
+
+      <div class="notice">
+        <h3>Windows: если появилось окно «Система Windows защитила ваш компьютер»</h3>
+        <p>Приложение пока не подписано сертификатом Microsoft, поэтому SmartScreen предупреждает о неизвестном издателе. Это не вирус.</p>
+        <p style="margin-bottom:0;">Нажмите <b>«Подробнее»</b>, затем <b>«Выполнить в любом случае»</b>. Дальше приложение обновляется само, кнопкой «Обновить» в окне программы.</p>
+      </div>
+    </section>
+
+    <footer>
+      <p>QaztribberLight для Windows · <a href="/macos/">Версия для Mac</a> · <a href="/">QazTriber для Mac, Windows и Android</a></p>
+      <p style="margin-top:8px; font-size:11px;">Разработано ТОО Aidi-Lab · Замечания и предложения: <a href="https://t.me/nurlan_nursultan">@nurlan_nursultan</a></p>
+    </footer>
+  </div>
+</body>
+</html>
