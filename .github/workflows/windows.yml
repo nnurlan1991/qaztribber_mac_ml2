@@ -75,6 +75,19 @@ jobs:
           cp target/release/bundle/nsis/*-setup.exe QaztribberLight_Windows_x64_setup.exe
           ls -la QaztribberLight_Windows_x64_setup.exe
 
+      # Тихая установка и запуск: программа должна стартовать и не упасть за 20 секунд.
+      - name: Проверка установщика
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath .\QaztribberLight_Windows_x64_setup.exe -ArgumentList '/S'
+          $dir = Join-Path $env:LOCALAPPDATA 'QaztribberLight'
+          Get-ChildItem $dir | Format-Table Name, Length
+          $p = Start-Process -PassThru -FilePath (Join-Path $dir 'QaztribberLight.exe')
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) { throw "Программа завершилась с кодом $($p.ExitCode)" }
+          Stop-Process -Id $p.Id
+          Write-Host "Программа запустилась"
+
       - name: Зависимости exe (DLL)
         shell: pwsh
         run: |

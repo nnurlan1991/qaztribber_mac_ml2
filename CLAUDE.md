@@ -51,7 +51,7 @@ cargo run --release -p giga_engine --bin giga-cli -- "<папка модели>"
 
 - В `ort` по умолчанию включён автоматический выбор устройства (CoreML/DirectML): на Маке это давало RTF 5,7 и мусор в raw. Сессии создаются с `AutoDevicePolicy::PreferCPU` (`engine/src/onnx.rs`), не убирать.
 - Готовые бинарники ORT для Windows собраны с DirectML: `DirectML.dll` кладётся рядом с exe через `src-tauri/tauri.windows.conf.json`.
-- Версия Windows-сборки берётся из тега релиза (или `LiteApp/VERSION`), релиз общий с Mac: DMG + setup.exe. Данные на Windows: `%LOCALAPPDATA%\QaztribberLight`.
+- Версия Windows-сборки берётся из тега релиза (или `LiteApp/VERSION`), релиз общий с Mac: DMG + setup.exe. Программа на Windows ставится в `%LOCALAPPDATA%\QaztribberLight`, данные (модель, сессия, записи) в `%LOCALAPPDATA%\kz.aidilab.qaztribberlight`.
 
 `swift test` без Xcode не работает (нет XCTest). Машина: M2, 8 ГБ RAM.
 

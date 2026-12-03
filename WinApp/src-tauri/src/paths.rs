@@ -1,5 +1,7 @@
-//! Папки приложения. Windows: %LOCALAPPDATA%\QaztribberLight (модель ~830 МБ не должна попадать
-//! в перемещаемый профиль Roaming). macOS (для проверки): ~/Library/Application Support/QaztribberLight.
+//! Папки приложения. Windows: %LOCALAPPDATA%\kz.aidilab.qaztribberlight (модель ~830 МБ не должна
+//! попадать в перемещаемый профиль Roaming; сама программа ставится в %LOCALAPPDATA%\QaztribberLight,
+//! а эту папку деинсталлятор удаляет по галочке «удалить данные»).
+//! macOS (для проверки): ~/Library/Application Support/QaztribberLight.
 
 use std::path::PathBuf;
 
@@ -13,7 +15,8 @@ pub fn base() -> PathBuf {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
     };
-    root.unwrap_or_else(std::env::temp_dir).join("QaztribberLight")
+    let name = if cfg!(windows) { "kz.aidilab.qaztribberlight" } else { "QaztribberLight" };
+    root.unwrap_or_else(std::env::temp_dir).join(name)
 }
 
 /// Папка ONNX-модели (manifest.json пишется последним: есть он, значит модель установлена).
