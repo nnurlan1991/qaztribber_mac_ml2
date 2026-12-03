@@ -47,6 +47,9 @@ struct QaztribberLiteApp: App {
         }
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appInfo) {
+                Button("О программе Qaztribber Native") { Credits.showAboutPanel() }
+            }
             CommandGroup(after: .appInfo) {
                 Button("Проверить обновления…") { Task { await updater.check(manual: true) } }
                 if let email = auth.session?.email, auth.state != .signedOut {
@@ -186,6 +189,25 @@ extension Updater.State {
     var failedMessage: String? { if case .failed(let m) = self { m } else { nil } }
 }
 
+/// Разработчик и контакт для обратной связи.
+enum Credits {
+    static let company = "ТОО Aidi-Lab"
+    static let telegram = URL(string: "https://t.me/nurlan_nursultan")!
+
+    @MainActor static func showAboutPanel() {
+        let credits = NSMutableAttributedString(
+            string: "Разработано \(company)\nЗамечания и предложения: ",
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+        credits.append(NSAttributedString(string: "t.me/nurlan_nursultan",
+                                          attributes: [.font: NSFont.systemFont(ofSize: 11), .link: telegram]))
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        credits.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: credits.length))
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
 // MARK: - Список файлов
 
 struct FileListView: View {
@@ -221,11 +243,16 @@ struct FileListView: View {
                     .padding(8)
                 }
                 Divider()
-                Text("Qaztribber Native \(Updater.currentVersion)")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .help("Версия приложения. Обновления: меню Qaztribber Native → «Проверить обновления…»")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Qaztribber Native \(Updater.currentVersion)")
+                        .help("Версия приложения. Обновления: меню Qaztribber Native → «Проверить обновления…»")
+                    Text("Разработано ТОО Aidi-Lab")
+                    Link("Замечания и предложения: @nurlan_nursultan", destination: Credits.telegram)
+                        .help(Credits.telegram.absoluteString)
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10).padding(.vertical, 6)
             }
             .background(.bar)
         }

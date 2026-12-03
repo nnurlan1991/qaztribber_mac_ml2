@@ -42,7 +42,11 @@ struct GateCard<Content: View>: View {
                 Text(subtitle).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             content.frame(width: 340)
-            Text("Версия \(Updater.currentVersion)").font(.caption).foregroundStyle(.tertiary)
+            VStack(spacing: 2) {
+                Text("Версия \(Updater.currentVersion) · Разработано \(Credits.company)")
+                Link("Замечания и предложения: @nurlan_nursultan", destination: Credits.telegram)
+            }
+            .font(.caption).foregroundStyle(.tertiary)
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
