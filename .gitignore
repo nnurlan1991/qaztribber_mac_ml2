@@ -17,3 +17,5 @@ DerivedData/
 scripts/release.env
 __pycache__/
 Packages/GigaKit/Frameworks/
+graphify-out/
+App/

@@ -1,0 +1,10 @@
+reference/
+tools/.venv/
+tools/out/
+tools/fixtures/
+**/.build/
+LiteApp/build/
+Packages/GigaKit/Frameworks/
+site/
+graphify-out/
+App/

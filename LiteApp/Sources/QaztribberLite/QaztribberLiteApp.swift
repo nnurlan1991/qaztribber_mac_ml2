@@ -1,0 +1,359 @@
+import AppKit
+import AVKit
+import GigaKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+final class LiteAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Запуск без .app (swift run) тоже показывает окно и иконку в Dock.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// «Открыть с помощью» в Finder и `open -a Qaztribber файл`: файлы только добавляются в список.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        NSLog("Qaztribber: open %@", urls.map(\.path).joined(separator: ", "))
+        MainActor.assumeIsolated { LiteModel.shared.add(urls: urls) }
+    }
+}
+
+@main
+struct QaztribberLiteApp: App {
+    @NSApplicationDelegateAdaptor(LiteAppDelegate.self) private var delegate
+    @StateObject private var model = LiteModel.shared
+    @StateObject private var auth = AuthModel.shared
+
+    var body: some Scene {
+        Window("Qaztribber Native", id: "main") {
+            RootView()
+                .environmentObject(model)
+                .environmentObject(auth)
+                .frame(minWidth: 860, minHeight: 540)
+        }
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .appInfo) {
+                if let email = auth.session?.email, auth.state != .signedOut {
+                    Button("Выйти из аккаунта (\(email))") { auth.signOut() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Главное окно
+
+struct MainView: View {
+    @EnvironmentObject private var model: LiteModel
+    @State private var dropTargeted = false
+
+    var body: some View {
+        NavigationSplitView {
+            FileListView()
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 400)
+        } detail: {
+            VStack(spacing: 0) {
+                if let error = model.error {
+                    HStack(alignment: .top) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text(error).textSelection(.enabled)
+                        Spacer()
+                        Button { model.error = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                    }
+                    .padding(10)
+                    .background(.orange.opacity(0.12))
+                }
+                if let item = model.selected {
+                    FileDetailView(item: item).id(item.id)
+                } else {
+                    EmptyStateView()
+                }
+            }
+        }
+        .toolbar { toolbar }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { Task { @MainActor in model.add(urls: [url]) } }
+                }
+            }
+            return !providers.isEmpty
+        }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
+                    .background(Color.accentColor.opacity(0.06))
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button { model.chooseFiles() } label: { Label("Добавить файлы", systemImage: "plus") }
+                .keyboardShortcut("o")
+                .help("Добавить аудио или видео (⌘O)")
+            Button { model.toggleRecording() } label: {
+                if model.isRecording {
+                    Label("Остановить запись", systemImage: "stop.circle.fill").foregroundStyle(.red)
+                } else {
+                    Label("Записать", systemImage: "mic")
+                }
+            }
+            .keyboardShortcut("r")
+            .help(model.isRecording ? "Остановить запись (⌘R)" : "Записать с микрофона (⌘R)")
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            if model.isRecording {
+                HStack(spacing: 6) {
+                    Image(systemName: "record.circle.fill").foregroundStyle(.red)
+                    Text(String(format: "%d:%02d", Int(model.recordSeconds) / 60, Int(model.recordSeconds) % 60))
+                        .monospacedDigit()
+                    ProgressView(value: Double(model.recordLevel + 80), total: 80).frame(width: 80)
+                }
+            }
+            Picker("Язык", selection: $model.language) {
+                Text("Язык: авто").tag("auto")
+                ForEach(model.languages, id: \.code) { Text($0.name).tag($0.code) }
+            }
+            .frame(width: 170)
+            .help("Язык для следующих распознаваний")
+            Button { model.enqueueAll() } label: {
+                Label("Транскрибировать все", systemImage: "text.badge.plus")
+            }
+            .disabled(model.pendingCount == 0)
+            .help("Поставить в очередь все нераспознанные файлы")
+        }
+    }
+}
+
+// MARK: - Список файлов
+
+struct FileListView: View {
+    @EnvironmentObject private var model: LiteModel
+
+    var body: some View {
+        List(selection: $model.selection) {
+            ForEach(model.items) { item in
+                FileRow(item: item)
+                    .tag(item.id)
+                    .contextMenu {
+                        if item.canEnqueue { Button("Транскрибировать") { model.enqueue(item.id) } }
+                        if item.status == .queued || item.status == .processing { Button("Отменить") { model.cancel(item.id) } }
+                        Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                        Divider()
+                        Button("Убрать из списка", role: .destructive) { model.remove(item.id) }
+                    }
+            }
+        }
+        .overlay {
+            if model.items.isEmpty {
+                Text("Список пуст").foregroundStyle(.secondary)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if model.loadingModel || model.isWorking {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(model.loadingModel ? "Загрузка модели…" : "Идёт распознавание").font(.caption)
+                    Spacer()
+                }
+                .padding(8)
+                .background(.bar)
+            }
+        }
+    }
+}
+
+struct FileRow: View {
+    let item: FileItem
+
+    var body: some View {
+        HStack(spacing: 10) {
+            StatusIcon(status: item.status)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.name).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 6) {
+                    if let d = item.duration { Text(formatDuration(d)).monospacedDigit() }
+                    Text(statusText)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                if item.status == .processing {
+                    ProgressView(value: item.progress).controlSize(.small)
+                }
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private var statusText: String {
+        switch item.status {
+        case .added: return "Не распознан"
+        case .queued: return "В очереди"
+        case .processing: return "Распознаётся \(Int(item.progress * 100))%"
+        case .done: return "Готово"
+        case .failed: return "Ошибка"
+        case .cancelled: return "Отменён"
+        }
+    }
+}
+
+struct StatusIcon: View {
+    let status: FileItem.Status
+
+    var body: some View {
+        Group {
+            switch status {
+            case .added: Image(systemName: "waveform").foregroundStyle(.secondary)
+            case .queued: Image(systemName: "clock").foregroundStyle(.orange)
+            case .processing: Image(systemName: "waveform.badge.magnifyingglass").foregroundStyle(Color.accentColor)
+            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+            case .cancelled: Image(systemName: "xmark.circle").foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 18))
+        .frame(width: 24)
+    }
+}
+
+// MARK: - Карточка файла: плеер, кнопка, текст
+
+struct FileDetailView: View {
+    @EnvironmentObject private var model: LiteModel
+    let item: FileItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.name).font(.title2.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                Text(item.url.deletingLastPathComponent().path).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.head)
+            }
+
+            PlayerView(url: item.url)
+                .frame(height: isVideo ? 260 : 64)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            actionBar
+
+            if let error = item.error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).textSelection(.enabled)
+            }
+
+            if item.transcript != nil {
+                transcriptView
+            } else {
+                Spacer()
+            }
+        }
+        .padding(20)
+    }
+
+    private var isVideo: Bool {
+        UTType(filenameExtension: item.url.pathExtension)?.conforms(to: .movie) ?? false
+    }
+
+    @ViewBuilder private var actionBar: some View {
+        HStack(spacing: 12) {
+            switch item.status {
+            case .queued, .processing:
+                if item.status == .processing {
+                    ProgressView(value: item.progress).frame(maxWidth: 260)
+                    Text("\(Int(item.progress * 100))%").monospacedDigit().foregroundStyle(.secondary)
+                } else {
+                    Label("В очереди", systemImage: "clock").foregroundStyle(.orange)
+                }
+                Button { model.cancel(item.id) } label: { Label("Отменить", systemImage: "xmark") }
+            default:
+                Button { model.enqueue(item.id) } label: {
+                    Label(item.status == .done ? "Распознать заново" : "Транскрибировать",
+                          systemImage: item.status == .done ? "arrow.clockwise" : "waveform.and.mic")
+                        .padding(.horizontal, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+            Spacer()
+        }
+    }
+
+    private var transcriptView: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("Текст").font(.headline)
+                Spacer()
+                Toggle("Без пунктуации", isOn: $model.showRaw).toggleStyle(.checkbox)
+                Button { model.copy(item) } label: { Label("Копировать", systemImage: "doc.on.doc") }
+                Menu {
+                    Button("Текст (.txt)") { model.save(item) }
+                    Button("Субтитры (.srt)") { model.saveSRT(item) }
+                } label: { Label("Сохранить", systemImage: "square.and.arrow.down") }
+                    .fixedSize()
+            }
+            ScrollView {
+                Text(model.text(of: item).isEmpty ? "Речь не распознана" : model.text(of: item))
+                    .font(.system(size: 15))
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+/// Системный плеер AVKit: воспроизведение, перемотка, громкость. Для аудио показывается только панель.
+struct PlayerView: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
+        view.player = AVPlayer(url: url)
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {}
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
+        view.player?.pause()
+        view.player = nil
+    }
+}
+
+struct EmptyStateView: View {
+    @EnvironmentObject private var model: LiteModel
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "square.and.arrow.down.on.square").font(.system(size: 52)).foregroundStyle(.secondary)
+            Text("Перетащите сюда аудио- или видеофайлы").font(.title3)
+            Text("Файлы появятся в списке слева: их можно прослушать и поставить в очередь на распознавание.")
+                .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 380)
+            HStack {
+                Button { model.chooseFiles() } label: { Label("Выбрать файлы…", systemImage: "plus") }
+                Button { model.toggleRecording() } label: { Label("Записать голос", systemImage: "mic") }
+            }
+            .controlSize(.large)
+            Text("Казахский, русский и другие языки. Всё работает локально, без интернета.")
+                .font(.caption).foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+func formatDuration(_ seconds: Double) -> String {
+    let s = Int(seconds.rounded())
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+}

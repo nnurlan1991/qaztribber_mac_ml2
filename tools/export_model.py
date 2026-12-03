@@ -31,6 +31,8 @@ import gigaam.utils as gutils
 
 MODEL = "multilingual_v2_rnnt"
 DEFAULT_CONTEXT_MS = 320
+# Веса, уже скачанные приложением QazTriber. Берём их, чтобы не качать модель повторно.
+QAZTRIBER_MODELS = Path.home() / "Library/Application Support/QazTriber/models"
 
 # Подписи языков по-русски для интерфейса. Коды, которых здесь нет, показываются как есть.
 LANGUAGE_NAMES_RU = {
@@ -268,7 +270,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default=str(Path(__file__).parent / "out" / MODEL))
     parser.add_argument("--context-ms", type=int, default=DEFAULT_CONTEXT_MS)
+    parser.add_argument("--weights", default=str(QAZTRIBER_MODELS),
+                        help="папка с .ckpt и токенизаторами; если файлы там есть, ничего не скачивается")
     args = parser.parse_args()
+    gigaam._CACHE_DIR = str(Path(args.weights).expanduser())
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
