@@ -5,7 +5,6 @@ edition = "2021"
 description = "Распознавание речи GigaAM multilingual_v2_rnnt через ONNX Runtime (порт GigaKit)"
 
 [dependencies]
-ort = "=2.0.0-rc.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rustfft = "6"
@@ -13,3 +12,12 @@ symphonia = { version = "0.5", features = ["all"] }
 rubato = "0.16"
 thiserror = "2"
 hound = "3.5"
+
+# Windows: официальный onnxruntime.dll от Microsoft (NuGet), загружается при запуске.
+# Готовая статическая сборка ort для Windows требует AVX2/BMI2 и падает на старых процессорах
+# (0xc000001d), официальная выбирает инструкции по процессору сама.
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ort = "=2.0.0-rc.15"

@@ -15,7 +15,19 @@ fn env() -> Result<&'static Environment, Error> {
     if let Some(e) = ENV.get() {
         return Ok(e);
     }
-    let e = ort::init().with_name("giga_engine").build().map_err(ort_err)?;
+    #[cfg(windows)]
+    let builder = {
+        // onnxruntime.dll лежит рядом с exe; в System32 Windows 11 бывает своя, старая.
+        let dll = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("onnxruntime.dll")))
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| "onnxruntime.dll".into());
+        ort::init_from(&dll).map_err(ort_err)?
+    };
+    #[cfg(not(windows))]
+    let builder = ort::init();
+    let e = builder.with_name("giga_engine").build().map_err(ort_err)?;
     Ok(ENV.get_or_init(|| e))
 }
 
