@@ -1,5 +1,4 @@
-# Временная диагностика: одна и та же модель на одной машине через официальный onnxruntime.dll
-# и через статическую сборку ort (pyke). Сравнение текста e2e.
+# Временная диагностика: почему официальный onnxruntime.dll теряет запятые на x64.
 name: ORT diag
 on:
   push:
@@ -24,21 +23,17 @@ jobs:
           powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name"
           gh release download model-v1 -R "${{ github.repository }}" -D model
           curl -sSfL -o example.wav https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/example.wav
-          curl -sSfL -o long_example.wav https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/long_example.wav
-          curl -sSfL -o ort.nupkg "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg"
-          unzip -q -o ort.nupkg 'runtimes/win-x64/native/onnxruntime.dll' -d ort
-      - name: Официальный onnxruntime.dll
+          for v in 1.32.0 1.31.1; do
+            curl -sSfL -o ort$v.nupkg "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$v/microsoft.ml.onnxruntime.$v.nupkg"
+            unzip -q -o ort$v.nupkg 'runtimes/win-x64/native/onnxruntime.dll' -d ort$v
+          done
+      - name: Матрица
         run: |
-          cargo build --release -p giga_engine --bin giga-cli
-          cp ort/runtimes/win-x64/native/onnxruntime.dll target/release/
-          for f in example long_example; do target/release/giga-cli.exe model $f.wav > dyn_$f.txt; cat dyn_$f.txt; done
-          for i in 1 2; do target/release/giga-cli.exe model example.wav | grep e2e; done
-      - name: Статическая сборка ort
-        run: |
-          sed -i 's/^ort = { version = "=2.0.0-rc.15", default-features = false.*/ort = "=2.0.0-rc.15"/' engine/Cargo.toml
-          sed -i 's/#\[cfg(windows)\]/#[cfg(any())]/; s/#\[cfg(not(windows))\]/#[cfg(all())]/' engine/src/onnx.rs
-          grep -n "^ort" engine/Cargo.toml; grep -n "cfg(" engine/src/onnx.rs
-          cargo build --release -p giga_engine --bin giga-cli --target-dir target_static
-          for f in example long_example; do target_static/release/giga-cli.exe model $f.wav > st_$f.txt; cat st_$f.txt; done
-      - name: Сравнение
-        run: for f in example long_example; do echo "== $f"; diff dyn_$f.txt st_$f.txt && echo "совпало"; done; true
+          for lvl in All Level3 Level2 Level1 Disable; do
+            sed -i "s/GraphOptimizationLevel::[A-Za-z0-9]*)/GraphOptimizationLevel::$lvl)/" engine/src/onnx.rs
+            cargo build -q --release -p giga_engine --bin giga-cli
+            for v in 1.32.0 1.31.1; do
+              cp ort$v/runtimes/win-x64/native/onnxruntime.dll target/release/
+              echo "== ORT $v, $lvl: $(target/release/giga-cli.exe model example.wav 2>/dev/null | grep e2e)"
+            done
+          done
