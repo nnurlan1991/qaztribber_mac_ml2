@@ -52,10 +52,13 @@ jobs:
       - name: Зависимости
         run: npm ci
 
-      # Сначала движок: при сборке ort кладёт DirectML.dll в target/release,
-      # а Tauri проверяет ресурсы (tauri.windows.conf.json) до компиляции приложения.
+      # Сначала движок: при сборке ort кладёт DirectML.dll в target/release (ссылкой).
+      # Копия в src-tauri попадает в установщик (tauri.windows.conf.json) рядом с exe.
       - name: Сборка движка
-        run: cargo build --release -p giga_engine --bin giga-cli && ls -la target/release/*.dll
+        run: |
+          cargo build --release -p giga_engine --bin giga-cli
+          cp -L target/release/DirectML.dll src-tauri/DirectML.dll
+          ls -la src-tauri/DirectML.dll
 
       - name: Сборка установщика
         run: npx tauri build --bundles nsis
