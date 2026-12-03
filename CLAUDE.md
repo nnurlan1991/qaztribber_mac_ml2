@@ -27,6 +27,8 @@
 | `Packages/GigaKit/` | движок: мел-признаки (vDSP), обёртка ONNX Runtime C API, RNN-T декодер, VAD, longform, поток, микрофон. `gigakit-dev` — CLI для проверки |
 | `Packages/GigaKit/Frameworks/onnxruntime.xcframework` | не в git, собирается `tools/fetch_onnxruntime.sh` (NuGet Microsoft.ML.OnnxRuntime 1.32.0) |
 | `tools/` | Python: экспорт ckpt → ONNX, квантизация int8, упаковка дистрибутива модели, эталоны. venv `tools/.venv` |
+| `WinApp/` | **QaztribberLight для Windows x64** (Tauri 2 + Rust). `engine/` — движок `giga_engine` (порт GigaKit на `ort` 2.0.0-rc.15: мел, VAD, сегментация, RNN-T, декодирование аудио symphonia, `giga-cli` для проверки); `src-tauri/` — приложение (вход Firebase, скачивание модели, очередь, запись cpal, автообновление); `ui/` — интерфейс на чистом JS |
+| `.github/workflows/windows.yml` | сборка установщика NSIS на windows-latest: при пуше в WinApp (артефакт), при публикации релиза `vX.Y.Z` прикрепляет `QaztribberLight_Windows_x64_setup.exe` к релизу; заодно прогоняет `giga-cli` на модели `model-v1` |
 | `App/` | недоделанное «полное» приложение по исходному ТЗ (история, диктовка). **Не коммитится, не выпускается** |
 | `reference/` | клоны GigaAM и QazTriber для справки, в `.gitignore` |
 
@@ -38,6 +40,18 @@ LiteApp/make_dmg.sh       # → LiteApp/build/QaztribberNative_macOS_arm64.dmg
 cd Packages/GigaKit && swift build -c release --product gigakit-dev
 .build/release/gigakit-dev transcribe "<папка модели>" file.wav --lang kk
 ```
+
+QaztribberLight (на Маке только для проверки, данные в `~/Library/Application Support/QaztribberLight`):
+
+```bash
+cd WinApp && npm ci
+MACOSX_DEPLOYMENT_TARGET=14.0 RUSTFLAGS="-C link-arg=$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a" npx tauri build --bundles app
+cargo run --release -p giga_engine --bin giga-cli -- "<папка модели>" file.wav
+```
+
+- В `ort` по умолчанию включён автоматический выбор устройства (CoreML/DirectML): на Маке это давало RTF 5,7 и мусор в raw. Сессии создаются с `AutoDevicePolicy::PreferCPU` (`engine/src/onnx.rs`), не убирать.
+- Готовые бинарники ORT для Windows собраны с DirectML: `DirectML.dll` кладётся рядом с exe через `src-tauri/tauri.windows.conf.json`.
+- Версия Windows-сборки берётся из тега релиза (или `LiteApp/VERSION`), релиз общий с Mac: DMG + setup.exe. Данные на Windows: `%LOCALAPPDATA%\QaztribberLight`.
 
 `swift test` без Xcode не работает (нет XCTest). Машина: M2, 8 ГБ RAM.
 
@@ -63,6 +77,7 @@ cd Packages/GigaKit && swift build -c release --product gigakit-dev
 
 - Репозиторий `https://github.com/nnurlan1991/qaztribber_mac_ml2` (main). Релиз: поднять `LiteApp/VERSION` → `LiteApp/make_dmg.sh` → тег `vX.Y.Z` → `gh release create` с ассетом `QaztribberNative_macOS_arm64.dmg` (имя без версии, ссылка `releases/latest/download/...` стабильна). Приложения от 1.0.2 сами находят релиз и предлагают обновиться, поэтому релиз должен быть не draft/prerelease и иметь DMG с этим именем.
 - Сайт `https://qaztribber.aidi-lab.kz`, страница продукта `/macos/`. Сервер `ssh -i ~/.ssh/ai_project1 ai@46.224.176.8`, webroot `/var/www/qaztribber/` (две «b»), nginx `/etc/nginx/sites-enabled/qaztribber.aidi-lab.kz`. Исходник страницы: `site/macos/index.html`.
+- Windows: после публикации релиза GitHub Actions сам прикрепляет `QaztribberLight_Windows_x64_setup.exe`; приложения Windows обновляются по нему (релиз без exe пропускают), Mac — по DMG. Страница `/windows/` (исходник `site/windows/index.html`).
 - Приложение не подписано Apple Developer ID. После установки: `xattr -cr "/Applications/Qaztribber Native.app"`.
 
 ## Решения пользователя (не переспрашивать)

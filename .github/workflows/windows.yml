@@ -52,6 +52,11 @@ jobs:
       - name: Зависимости
         run: npm ci
 
+      # Сначала движок: при сборке ort кладёт DirectML.dll в target/release,
+      # а Tauri проверяет ресурсы (tauri.windows.conf.json) до компиляции приложения.
+      - name: Сборка движка
+        run: cargo build --release -p giga_engine --bin giga-cli && ls -la target/release/*.dll
+
       - name: Сборка установщика
         run: npx tauri build --bundles nsis
 
@@ -74,7 +79,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cargo build --release -p giga_engine --bin giga-cli
           gh release download model-v1 -R "${{ github.repository }}" -D model
           curl -sSfL -o example.wav https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/example.wav
           target/release/giga-cli.exe model example.wav | tee out.txt
