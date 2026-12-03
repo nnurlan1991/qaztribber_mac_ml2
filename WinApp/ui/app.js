@@ -222,7 +222,57 @@ function probeDuration(item) {
   m.src = T.core.convertFileSrc(item.path);
 }
 
-function removeItem(id) {
+// ───────────── Журнал ─────────────
+// Список с результатами хранится между запусками (journal.json). Сохраняется, только когда
+// меняется состав списка или результаты, прогресс распознавания журнал не трогает.
+
+let journalSignature = "";
+let journalTimer = null;
+
+function saveJournal() {
+  const sig = state.items.map((i) => `${i.path}|${i.transcript ? 1 : 0}|${i.duration || 0}|${i.finishedAt || 0}`).join("\n");
+  if (sig === journalSignature) return;
+  journalSignature = sig;
+  clearTimeout(journalTimer);
+  journalTimer = setTimeout(() => {
+    const entries = state.items.map((i) => ({
+      path: i.path, duration: i.duration, language: i.language, transcript: i.transcript, finishedAt: i.finishedAt,
+    }));
+    invoke("journal_save", { entries }).catch((e) => showError(`Не удалось сохранить журнал: ${e}`));
+  }, 500);
+}
+
+async function loadJournal() {
+  const entries = await invoke("journal_load").catch(() => []);
+  for (const e of entries) {
+    if (!e || !e.path || state.items.some((i) => i.path === e.path)) continue;
+    state.items.push({
+      id: `f${nextId++}`, path: e.path, name: baseName(e.path), duration: e.duration || null,
+      status: e.transcript ? "done" : "added", progress: e.transcript ? 1 : 0, language: e.language || "auto",
+      transcript: e.transcript || null, error: null, stage: "", log: [], startedAt: null, finishedAt: e.finishedAt || null,
+    });
+  }
+  if (state.items.length) state.selection = state.items[state.items.length - 1].id;
+}
+
+/// Запись, сделанная в приложении: лежит в папке записей и удаляется вместе с пунктом списка.
+function isRecording(item) {
+  if (!state.recordingsDir) return false;
+  const dir = state.recordingsDir.replace(/[\\/]+$/, "").toLowerCase();
+  const parent = item.path.replace(/[\\/][^\\/]*$/, "").toLowerCase();
+  return parent === dir;
+}
+
+async function removeItem(id) {
+  const item = itemById(id);
+  if (!item) return;
+  if (isRecording(item)) {
+    const ok = await dialog(`Удалить запись «${item.name}»?`, "Запись будет удалена из списка и с компьютера (в Корзину).",
+      [{ label: "Отмена", value: false }, { label: "Удалить", value: true, primary: true }]);
+    if (!ok) return;
+    try { await invoke("delete_recording", { path: item.path }); }
+    catch (e) { showError(String(e)); return; }
+  }
   cancel(id);
   state.items = state.items.filter((i) => i.id !== id);
   if (state.selection === id) state.selection = state.items[0] ? state.items[0].id : null;
@@ -245,6 +295,7 @@ function statusText(item) {
 }
 
 function renderList() {
+  saveJournal();
   const ul = $("file-list");
   ul.replaceChildren(...state.items.map((item) => {
     const li = el("li", {
@@ -275,7 +326,7 @@ function showContextMenu(x, y, item) {
   if (item.status === "queued" || item.status === "processing") buttons.push(el("button", { onclick: () => cancel(item.id) }, "Отменить"));
   buttons.push(el("button", { onclick: () => T.opener.revealItemInDir(item.path).catch((e) => showError(String(e))) }, "Показать в папке"));
   buttons.push(el("hr"));
-  buttons.push(el("button", { class: "danger", onclick: () => removeItem(item.id) }, "Убрать из списка"));
+  buttons.push(el("button", { class: "danger", onclick: () => removeItem(item.id) }, isRecording(item) ? "Удалить запись…" : "Убрать из списка"));
   m.replaceChildren(...buttons);
   m.hidden = false;
   const r = m.getBoundingClientRect();
@@ -674,6 +725,9 @@ async function main() {
   state.version = await invoke("app_version");
   for (const s of document.querySelectorAll(".app-version")) s.textContent = state.version;
   state.extensions = await invoke("supported_extensions");
+  state.recordingsDir = await invoke("recordings_dir");
+  await loadJournal();
+  journalSignature = state.items.map((i) => `${i.path}|${i.transcript ? 1 : 0}|${i.duration || 0}|${i.finishedAt || 0}`).join("\n");
   setupGate();
   setupApp();
 

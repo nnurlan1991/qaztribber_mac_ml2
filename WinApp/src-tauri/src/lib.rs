@@ -65,6 +65,42 @@ fn fatal(msg: &str) {
     eprintln!("{msg}");
 }
 
+/// Журнал: список файлов с результатами между запусками (journal.json в папке данных).
+/// Записи приходят из интерфейса как есть, Rust их только хранит.
+#[tauri::command]
+fn journal_load() -> serde_json::Value {
+    std::fs::read(paths::base().join("journal.json"))
+        .ok()
+        .and_then(|d| serde_json::from_slice(&d).ok())
+        .unwrap_or(serde_json::Value::Array(vec![]))
+}
+
+#[tauri::command]
+fn journal_save(entries: serde_json::Value) -> Result<(), String> {
+    let dir = paths::base();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join("journal.json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(&entries).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join("journal.json")).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn recordings_dir() -> String {
+    paths::recordings_dir().to_string_lossy().into_owned()
+}
+
+/// Удаляет запись приложения с диска (в Корзину). Файлы вне папки записей не трогает.
+#[tauri::command]
+fn delete_recording(path: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    let dir = paths::recordings_dir().canonicalize().map_err(|e| e.to_string())?;
+    let Ok(file) = p.canonicalize() else { return Ok(()) }; // файла уже нет
+    if file.parent() != Some(dir.as_path()) {
+        return Err("Это не запись приложения, файл не удалён.".into());
+    }
+    trash::delete(&file).map_err(|e| format!("Не удалось удалить файл: {e}"))
+}
+
 pub fn run() {
     std::panic::set_hook(Box::new(|info| {
         fatal(&format!("Сбой программы: {info}\n{}", std::backtrace::Backtrace::force_capture()));
@@ -91,6 +127,10 @@ pub fn run() {
             is_supported,
             supported_extensions,
             save_text,
+            journal_load,
+            journal_save,
+            recordings_dir,
+            delete_recording,
             auth::auth_get,
             auth::auth_sign_in,
             auth::auth_sign_up,

@@ -56,6 +56,14 @@ struct FileItem: Identifiable, Equatable {
     }
 
     var canEnqueue: Bool { [.added, .failed, .cancelled, .done].contains(status) }
+
+    /// То, что попадает в журнал: путь и наличие результата.
+    var journalSignature: JournalSignature { JournalSignature(id: id, transcript: transcript, duration: duration) }
+    struct JournalSignature: Equatable {
+        var id: UUID
+        var transcript: Transcript?
+        var duration: Double?
+    }
 }
 
 /// Источник записи: микрофон, системный звук (всё, что играет на Маке) или оба сразу.
@@ -94,7 +102,9 @@ final class LiteModel: ObservableObject {
     static let recordingsDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Qaztribber-Mac-ML2/recordings", isDirectory: true)
 
-    @Published var items: [FileItem] = []
+    @Published var items: [FileItem] = [] {
+        didSet { scheduleJournalSave() }
+    }
     @Published var selection: FileItem.ID?
     @Published var language = "auto"
     @Published var showRaw = false
@@ -121,7 +131,73 @@ final class LiteModel: ObservableObject {
     private var system: AnyObject? // SystemAudioStream (macOS 14.2+)
     private var recordTasks: [Task<Void, Never>] = []
 
-    init() { reloadManifest() }
+    init() {
+        reloadManifest()
+        loadJournal()
+    }
+
+    // MARK: Журнал
+
+    /// Список файлов с результатами сохраняется между запусками (journal.json рядом с моделью).
+    static let journalURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Qaztribber-Mac-ML2/journal.json")
+
+    private struct JournalEntry: Codable {
+        var path: String
+        var duration: Double?
+        var language: String
+        var transcript: Transcript?
+        var finishedAt: Date?
+    }
+
+    private var journalSaveTask: Task<Void, Never>?
+    private var savedJournal: [FileItem.JournalSignature] = []
+
+    private func loadJournal() {
+        guard let data = try? Data(contentsOf: Self.journalURL),
+              let entries = try? JSONDecoder().decode([JournalEntry].self, from: data) else { return }
+        items = entries.map { e in
+            var item = FileItem(url: URL(fileURLWithPath: e.path))
+            item.duration = e.duration
+            item.language = e.language
+            item.transcript = e.transcript
+            item.finishedAt = e.finishedAt
+            item.status = e.transcript == nil ? .added : .done
+            return item
+        }
+        savedJournal = items.map(\.journalSignature)
+        selection = items.last?.id
+    }
+
+    /// Сохранение с задержкой и только при изменении состава списка или результатов
+    /// (прогресс распознавания журнал не трогает).
+    private func scheduleJournalSave() {
+        let signature = items.map(\.journalSignature)
+        guard signature != savedJournal else { return }
+        savedJournal = signature
+        journalSaveTask?.cancel()
+        journalSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            let entries = self.items.map {
+                JournalEntry(path: $0.url.path, duration: $0.duration, language: $0.language,
+                             transcript: $0.transcript, finishedAt: $0.finishedAt)
+            }
+            do {
+                let data = try JSONEncoder().encode(entries)
+                try FileManager.default.createDirectory(at: Self.journalURL.deletingLastPathComponent(),
+                                                        withIntermediateDirectories: true)
+                try data.write(to: Self.journalURL, options: .atomic)
+            } catch {
+                self.error = "Не удалось сохранить журнал: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Запись, сделанная в приложении (лежит в папке записей): при удалении из списка удаляется и файл.
+    func isRecording(_ item: FileItem) -> Bool {
+        item.url.deletingLastPathComponent().standardizedFileURL.path == Self.recordingsDirectory.standardizedFileURL.path
+    }
 
     /// Список языков из manifest.json. Вызывается и после скачивания модели.
     func reloadManifest() {
@@ -200,7 +276,25 @@ final class LiteModel: ObservableObject {
         if let last { selection = last }
     }
 
+    /// Убирает файл из списка. Записи приложения удаляются и с диска (в Корзину) после подтверждения;
+    /// чужие файлы на диске не трогаются.
     func remove(_ id: FileItem.ID) {
+        guard let item = items.first(where: { $0.id == id }) else { return }
+        if isRecording(item), FileManager.default.fileExists(atPath: item.url.path) {
+            let alert = NSAlert()
+            alert.messageText = "Удалить запись «\(item.name)»?"
+            alert.informativeText = "Запись будет удалена из списка и перемещена с компьютера в Корзину."
+            alert.addButton(withTitle: "Удалить")
+            alert.addButton(withTitle: "Отмена")
+            alert.buttons.first?.hasDestructiveAction = true
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            do {
+                try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
+            } catch {
+                self.error = "Не удалось удалить файл: \(error.localizedDescription)"
+                return
+            }
+        }
         cancel(id)
         items.removeAll { $0.id == id }
         if selection == id { selection = items.first?.id }

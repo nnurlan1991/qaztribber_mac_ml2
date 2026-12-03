@@ -233,7 +233,9 @@ struct FileListView: View {
                         if item.status == .queued || item.status == .processing { Button("Отменить") { model.cancel(item.id) } }
                         Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
                         Divider()
-                        Button("Убрать из списка", role: .destructive) { model.remove(item.id) }
+                        Button(model.isRecording(item) ? "Удалить запись…" : "Убрать из списка", role: .destructive) {
+                            model.remove(item.id)
+                        }
                     }
             }
         }

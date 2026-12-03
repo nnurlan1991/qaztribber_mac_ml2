@@ -55,6 +55,8 @@ cargo run --release -p giga_engine --bin giga-cli -- "<папка модели>"
 
 - Запись: микрофон, системный звук, «система + микрофон». Mac — Core Audio process tap (`GigaKit/Audio/SystemAudioStream.swift`, macOS 14.2+, разрешение NSAudioCaptureUsageDescription; без разрешения тап отдаёт тишину). Windows — WASAPI loopback через cpal (`src-tauri/src/recorder.rs`, пропуски в тишине заполняются нулями по часам). Две дорожки сводятся в одну.
 
+- Журнал: список файлов с результатами хранится между запусками — Mac `~/Library/Application Support/Qaztribber-Mac-ML2/journal.json`, Windows `journal.json` в папке данных. Записи приложения (файлы в папке `recordings`) при удалении из списка удаляются и с диска в Корзину после подтверждения; чужие файлы на диске не трогаются.
+
 `swift test` без Xcode не работает (нет XCTest). Машина: M2, 8 ГБ RAM.
 
 ## Модель
