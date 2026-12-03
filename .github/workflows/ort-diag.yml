@@ -1,4 +1,4 @@
-# Временная диагностика: почему официальный onnxruntime.dll теряет запятые на x64.
+# Временная диагностика: официальный onnxruntime.dll с энкодером на uint8-весах (U8U8 без насыщения).
 name: ORT diag
 on:
   push:
@@ -22,18 +22,18 @@ jobs:
         run: |
           powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name"
           gh release download model-v1 -R "${{ github.repository }}" -D model
+          gh release download model-test-u8 -R "${{ github.repository }}" -D u8
+          cp -r model model_u8 && cp u8/encoder.int8.onnx model_u8/
           curl -sSfL -o example.wav https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/example.wav
-          for v in 1.32.0 1.31.1; do
-            curl -sSfL -o ort$v.nupkg "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$v/microsoft.ml.onnxruntime.$v.nupkg"
-            unzip -q -o ort$v.nupkg 'runtimes/win-x64/native/onnxruntime.dll' -d ort$v
-          done
-      - name: Матрица
+          curl -sSfL -o long_example.wav https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/long_example.wav
+          curl -sSfL -o ort.nupkg "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg"
+          unzip -q -o ort.nupkg 'runtimes/win-x64/native/onnxruntime.dll' -d ort
+      - name: Сравнение
         run: |
-          for lvl in All Level3 Level2 Level1 Disable; do
-            sed -i "s/GraphOptimizationLevel::[A-Za-z0-9]*)/GraphOptimizationLevel::$lvl)/" engine/src/onnx.rs
-            cargo build -q --release -p giga_engine --bin giga-cli
-            for v in 1.32.0 1.31.1; do
-              cp ort$v/runtimes/win-x64/native/onnxruntime.dll target/release/
-              echo "== ORT $v, $lvl: $(target/release/giga-cli.exe model example.wav 2>/dev/null | grep e2e)"
+          cargo build -q --release -p giga_engine --bin giga-cli
+          cp ort/runtimes/win-x64/native/onnxruntime.dll target/release/
+          for f in example long_example; do
+            for m in model model_u8; do
+              echo "== $m $f"; target/release/giga-cli.exe $m $f.wav 2>&1 | grep -E "RTF|e2e"
             done
           done
