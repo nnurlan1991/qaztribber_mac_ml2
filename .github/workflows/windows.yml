@@ -62,6 +62,24 @@ jobs:
           cp target/release/bundle/nsis/*-setup.exe QaztribberLight_Windows_x64_setup.exe
           ls -la QaztribberLight_Windows_x64_setup.exe
 
+      - name: Зависимости exe (DLL)
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          & $dumpbin.FullName /dependents target\release\QaztribberLight.exe
+
+      # Проверка распознавания на Windows: та же модель, что скачивают пользователи.
+      - name: Проверка движка
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo build --release -p giga_engine --bin giga-cli
+          gh release download model-v1 -R "${{ github.repository }}" -D model
+          curl -sSfL -o example.wav https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/example.wav
+          target/release/giga-cli.exe model example.wav | tee out.txt
+          grep -q "лукоморья" out.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: QaztribberLight-${{ env.VERSION }}-windows-x64
