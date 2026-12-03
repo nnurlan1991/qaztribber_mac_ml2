@@ -101,16 +101,17 @@ jobs:
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
           & $dumpbin.FullName /dependents target\release\QaztribberLight.exe
 
-      # Проверка распознавания на Windows: та же модель, что скачивают пользователи.
+      # Проверка распознавания на Windows: та же модель, что скачивают пользователи. Запятые в
+      # эталоне ловят насыщение int8 на x86 (поэтому модель для Windows с uint8-весами).
       - name: Проверка движка
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download model-v1 -R "${{ github.repository }}" -D model
+          gh release download model-v2-win -R "${{ github.repository }}" -D model
           curl -sSfL -o example.wav https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/example.wav
           powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name"
           target/release/giga-cli.exe model example.wav | tee out.txt
-          grep -q "лукоморья" out.txt
+          grep -q "Ничьих не требуя похвал, Счастлив уж я надеждой сладкой," out.txt
 
       - uses: actions/upload-artifact@v4
         with:

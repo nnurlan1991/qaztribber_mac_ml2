@@ -503,9 +503,14 @@ async function runWorker() {
   renderDetail();
 }
 
-// ───────────── Микрофон ─────────────
+// ───────────── Запись: микрофон, системный звук или оба ─────────────
 
 let recSeconds = 0;
+const RECORD_SOURCES = { mic: "Микрофон", system: "Системный звук", both: "Система + микрофон" };
+function recordSource() {
+  const v = localStorage.getItem("recordSource");
+  return RECORD_SOURCES[v] ? v : "mic";
+}
 
 async function toggleRecording() {
   if (state.recording) {
@@ -517,13 +522,15 @@ async function toggleRecording() {
     } catch (e) { showError(String(e)); }
   } else {
     try {
-      await invoke("record_start");
+      await invoke("record_start", { source: recordSource() });
       recSeconds = 0;
       state.recording = true;
       state.error = null;
       renderError();
     } catch (e) {
-      showError(`${e}. Проверьте, что микрофон подключён и разрешён: Параметры Windows → Конфиденциальность → Микрофон.`);
+      showError(recordSource() === "system"
+        ? `${e}. Проверьте, что колонки или наушники подключены.`
+        : `${e}. Проверьте, что микрофон подключён и разрешён: Параметры Windows → Конфиденциальность → Микрофон.`);
     }
     renderRecording();
   }
@@ -533,7 +540,11 @@ function renderRecording() {
   $("rec-indicator").hidden = !state.recording;
   $("btn-record").classList.toggle("recording", state.recording);
   $("btn-record-label").textContent = state.recording ? "Остановить запись" : "Записать";
-  $("btn-record").title = state.recording ? "Остановить запись (Ctrl+R)" : "Записать с микрофона (Ctrl+R)";
+  const what = RECORD_SOURCES[recordSource()].toLowerCase();
+  $("btn-record").title = state.recording ? "Остановить запись (Ctrl+R)" : `Записать: ${what} (Ctrl+R)`;
+  $("record-source").value = recordSource();
+  $("record-source").disabled = state.recording;
+  $("empty-record-label").textContent = `Записать: ${what}`;
   $("rec-time").textContent = formatDuration(recSeconds);
 }
 
@@ -611,6 +622,7 @@ function setupApp() {
   $("empty-record").onclick = toggleRecording;
   $("btn-all").onclick = enqueueAll;
   $("lang").onchange = () => { state.language = $("lang").value; };
+  $("record-source").onchange = () => { localStorage.setItem("recordSource", $("record-source").value); renderRecording(); };
   $("error-close").onclick = () => { state.error = null; renderError(); };
   $("btn-menu").onclick = (e) => { e.stopPropagation(); $("menu").hidden = !$("menu").hidden; };
   $("menu").onclick = (e) => {

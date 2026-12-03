@@ -58,7 +58,32 @@ struct FileItem: Identifiable, Equatable {
     var canEnqueue: Bool { [.added, .failed, .cancelled, .done].contains(status) }
 }
 
-/// Состояние приложения: список файлов, очередь (строго по одному), запись с микрофона.
+/// Источник записи: микрофон, системный звук (всё, что играет на Маке) или оба сразу.
+enum RecordSource: String, CaseIterable, Identifiable {
+    case mic, system, both
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .mic: return "Микрофон"
+        case .system: return "Системный звук"
+        case .both: return "Система + микрофон"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .mic: return "mic"
+        case .system: return "speaker.wave.2"
+        case .both: return "person.wave.2"
+        }
+    }
+    /// Захват системного звука через Core Audio tap есть с macOS 14.2.
+    static var systemAvailable: Bool {
+        if #available(macOS 14.2, *) { return true }
+        return false
+    }
+}
+
+/// Состояние приложения: список файлов, очередь (строго по одному), запись с микрофона и системного звука.
 @MainActor
 final class LiteModel: ObservableObject {
     static let shared = LiteModel()
@@ -78,6 +103,10 @@ final class LiteModel: ObservableObject {
     @Published private(set) var isRecording = false
     @Published var recordLevel: Float = -80
     @Published var recordSeconds: Double = 0
+    @Published var recordSource: RecordSource =
+        RecordSource(rawValue: UserDefaults.standard.string(forKey: "recordSource") ?? "") ?? .mic {
+        didSet { UserDefaults.standard.set(recordSource.rawValue, forKey: "recordSource") }
+    }
     @Published private(set) var languages: [(code: String, name: String)] = []
 
     private var model: GigaModel?
@@ -89,7 +118,8 @@ final class LiteModel: ObservableObject {
     private var worker: Task<Void, Never>?
     private var control: LiteControl?
     private var mic: MicrophoneStream?
-    private var micTask: Task<Void, Never>?
+    private var system: AnyObject? // SystemAudioStream (macOS 14.2+)
+    private var recordTasks: [Task<Void, Never>] = []
 
     init() { reloadManifest() }
 
@@ -310,41 +340,83 @@ final class LiteModel: ObservableObject {
     }
 
     private func startRecording() {
+        let source = RecordSource.systemAvailable ? recordSource : .mic
         Task {
-            guard await MicrophoneStream.requestPermission() else {
-                error = "Нет доступа к микрофону. Разрешите его в Системных настройках → Конфиденциальность → Микрофон."
-                return
+            if source != .system {
+                guard await MicrophoneStream.requestPermission() else {
+                    error = "Нет доступа к микрофону. Разрешите его в Системных настройках → Конфиденциальность → Микрофон."
+                    return
+                }
             }
-            let mic = MicrophoneStream()
-            mic.keepRecording = true
+            var streams: [AsyncStream<MicrophoneStream.Packet>] = []
             do {
-                let stream = try mic.start()
-                self.mic = mic
-                error = nil
-                recordSeconds = 0
-                isRecording = true
-                micTask = Task { [weak self] in
-                    for await packet in stream {
-                        guard let self else { return }
-                        self.recordLevel = packet.levelDB
-                        self.recordSeconds += Double(packet.samples.count) / 16_000
-                    }
+                if source != .mic, #available(macOS 14.2, *) {
+                    let sys = SystemAudioStream()
+                    sys.keepRecording = true
+                    streams.append(try sys.start())
+                    system = sys
+                }
+                if source != .system {
+                    let mic = MicrophoneStream()
+                    mic.keepRecording = true
+                    streams.append(try mic.start())
+                    self.mic = mic
                 }
             } catch {
+                stopStreams()
                 self.error = error.localizedDescription
+                return
+            }
+            error = nil
+            recordSeconds = 0
+            recordLevel = -80
+            isRecording = true
+            // Время считает первый поток (системный, если он есть), уровень — громкий из двух.
+            for (index, stream) in streams.enumerated() {
+                recordTasks.append(Task { [weak self] in
+                    for await packet in stream {
+                        guard let self else { return }
+                        if index == 0 {
+                            self.recordSeconds += Double(packet.samples.count) / 16_000
+                            self.recordLevel = packet.levelDB
+                        } else {
+                            self.recordLevel = max(self.recordLevel, packet.levelDB)
+                        }
+                    }
+                })
             }
         }
     }
 
+    /// Останавливает захват и возвращает записанное (при двух источниках — сведённое в одну дорожку).
+    @discardableResult
+    private func stopStreams() -> [Float] {
+        var parts: [[Float]] = []
+        if #available(macOS 14.2, *), let sys = system as? SystemAudioStream {
+            sys.stop()
+            parts.append(sys.recorded)
+        }
+        if let mic {
+            mic.stop()
+            parts.append(mic.recorded)
+        }
+        system = nil
+        mic = nil
+        recordTasks.forEach { $0.cancel() }
+        recordTasks.removeAll()
+        return parts.count == 2 ? AudioMixer.mix(parts[0], parts[1]) : (parts.first ?? [])
+    }
+
     /// Запись сохраняется в m4a и попадает в список, как обычный файл.
     private func stopRecording() {
-        guard let mic else { return }
-        mic.stop()
-        self.mic = nil
-        micTask?.cancel()
+        guard isRecording else { return }
+        let samples = stopStreams()
         isRecording = false
-        let samples = mic.recorded
         guard !samples.isEmpty else { return }
+        if samples.allSatisfy({ $0 == 0 }) {
+            error = "Запись пустая. Если записывали системный звук, разрешите его в Системных настройках → Конфиденциальность и безопасность → Запись экрана и системного аудио."
+            return
+        }
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
         let url = Self.recordingsDirectory.appendingPathComponent("Запись \(formatter.string(from: Date())).m4a")

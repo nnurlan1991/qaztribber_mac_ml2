@@ -1,7 +1,9 @@
 //! Скачивание ONNX-модели при первом запуске (порт `ModelDownloader.swift`).
-//! Те же файлы, что у Mac-версии: зеркало 1 GitHub Release `model-v1` (CDN), зеркало 2 сервер
-//! qaztribber.aidi-lab.kz. Зеркала чередуются, до 5 попыток на файл, докачка через Range,
-//! проверка sha256. manifest.json пишется последним: пока его нет, модель не установлена.
+//! Модель v2 для Windows: те же файлы, что у Mac-версии, но веса энкодера int8 в uint8
+//! (на x86 без VNNI ядро U8S8 считает с насыщением и теряет пунктуацию, U8U8 — нет).
+//! Зеркало 1 GitHub Release `model-v2-win` (CDN), зеркало 2 сервер qaztribber.aidi-lab.kz.
+//! Зеркала чередуются, до 5 попыток на файл, докачка через Range, проверка sha256.
+//! manifest.json пишется последним: пока его нет, модель не установлена.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,13 +19,13 @@ use tokio::io::AsyncWriteExt;
 
 use crate::paths;
 
-const MODEL_VERSION: &str = "v1";
+const MODEL_VERSION: &str = "v2";
 const MAX_ATTEMPTS: usize = 5;
 
 fn mirrors() -> [String; 2] {
     [
-        format!("https://github.com/nnurlan1991/qaztribber_mac_ml2/releases/download/model-{MODEL_VERSION}"),
-        format!("https://qaztribber.aidi-lab.kz/models/macos-native/{MODEL_VERSION}"),
+        format!("https://github.com/nnurlan1991/qaztribber_mac_ml2/releases/download/model-{MODEL_VERSION}-win"),
+        format!("https://qaztribber.aidi-lab.kz/models/windows/{MODEL_VERSION}"),
     ]
 }
 
@@ -209,6 +211,8 @@ async fn download(app: &AppHandle, cancel: &AtomicBool) -> Result<(), String> {
 
     // 3. Манифест в конце: модель готова.
     tokio::fs::write(dir.join("manifest.json"), &manifest).await.map_err(|e| e.to_string())?;
+    // Прежняя модель (v1, до 1.1.2) больше не нужна: 800 МБ на диске.
+    let _ = tokio::fs::remove_dir_all(paths::legacy_model_dir()).await;
     Ok(())
 }
 

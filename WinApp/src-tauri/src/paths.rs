@@ -21,6 +21,11 @@ pub fn base() -> PathBuf {
 
 /// Папка ONNX-модели (manifest.json пишется последним: есть он, значит модель установлена).
 pub fn model_dir() -> PathBuf {
+    base().join("models").join("multilingual_v2_rnnt_u8")
+}
+
+/// Модель v1 (энкодер с int8-весами), её ставили версии до 1.1.2.
+pub fn legacy_model_dir() -> PathBuf {
     base().join("models").join("multilingual_v2_rnnt")
 }
 

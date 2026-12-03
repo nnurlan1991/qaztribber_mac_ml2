@@ -36,6 +36,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Микрофон нужен, чтобы записать речь и расшифровать её локально.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Доступ к системному звуку нужен, чтобы записать созвон или видео и расшифровать речь локально.</string>
   <key>NSHumanReadableCopyright</key><string>© ТОО Aidi-Lab</string>
   <key>CFBundleDevelopmentRegion</key><string>ru</string>
   <key>CFBundleDocumentTypes</key>

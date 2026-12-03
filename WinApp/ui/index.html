@@ -73,6 +73,11 @@
       <button id="btn-record" class="btn" title="Записать с микрофона (Ctrl+R)">
         <span class="ico rec-dot"></span> <span id="btn-record-label">Записать</span>
       </button>
+      <select id="record-source" title="Что записывать: микрофон, системный звук (созвоны, видео) или всё вместе">
+        <option value="mic">Микрофон</option>
+        <option value="system">Системный звук</option>
+        <option value="both">Система + микрофон</option>
+      </select>
       <div id="rec-indicator" class="rec-indicator" hidden>
         <span class="rec-dot live"></span>
         <span id="rec-time" class="mono">0:00</span>
@@ -118,7 +123,7 @@
           <p class="muted">Файлы появятся в списке слева: их можно прослушать и поставить в очередь на распознавание.</p>
           <div class="row center">
             <button id="empty-add" class="btn large">＋ Выбрать файлы…</button>
-            <button id="empty-record" class="btn large"><span class="rec-dot"></span> Записать голос</button>
+            <button id="empty-record" class="btn large"><span class="rec-dot"></span> <span id="empty-record-label">Записать голос</span></button>
           </div>
           <p class="muted small">Казахский, русский и другие языки. Всё работает локально, без интернета.</p>
         </div>

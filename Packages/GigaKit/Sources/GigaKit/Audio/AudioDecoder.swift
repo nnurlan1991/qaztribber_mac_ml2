@@ -7,6 +7,7 @@ public enum AudioError: Error, LocalizedError, Sendable {
     case decodeFailed(String)
     case noAudioTrack
     case microphoneDenied
+    case systemAudio(String)
 
     public var errorDescription: String? {
         switch self {
@@ -15,6 +16,7 @@ public enum AudioError: Error, LocalizedError, Sendable {
         case .decodeFailed(let m): return "Не удалось прочитать аудио: \(m)"
         case .noAudioTrack: return "В файле нет аудиодорожки."
         case .microphoneDenied: return "Нет доступа к микрофону."
+        case .systemAudio(let m): return m
         }
     }
 }

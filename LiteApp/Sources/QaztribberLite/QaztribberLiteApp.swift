@@ -124,7 +124,17 @@ struct MainView: View {
                 }
             }
             .keyboardShortcut("r")
-            .help(model.isRecording ? "Остановить запись (⌘R)" : "Записать с микрофона (⌘R)")
+            .help(model.isRecording ? "Остановить запись (⌘R)" : "Записать: \(model.recordSource.title.lowercased()) (⌘R)")
+            if RecordSource.systemAvailable {
+                Picker("Источник записи", selection: $model.recordSource) {
+                    ForEach(RecordSource.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(model.isRecording)
+                .help("Что записывать: микрофон, системный звук (созвоны, видео) или всё вместе")
+            }
         }
         ToolbarItemGroup(placement: .primaryAction) {
             updateButton
@@ -437,7 +447,7 @@ struct EmptyStateView: View {
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 380)
             HStack {
                 Button { model.chooseFiles() } label: { Label("Выбрать файлы…", systemImage: "plus") }
-                Button { model.toggleRecording() } label: { Label("Записать голос", systemImage: "mic") }
+                Button { model.toggleRecording() } label: { Label("Записать: \(model.recordSource.title.lowercased())", systemImage: model.recordSource.icon) }
             }
             .controlSize(.large)
             Text("Казахский, русский и другие языки. Всё работает локально, без интернета.")

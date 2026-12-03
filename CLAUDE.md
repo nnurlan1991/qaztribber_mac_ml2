@@ -53,6 +53,8 @@ cargo run --release -p giga_engine --bin giga-cli -- "<папка модели>"
 - Windows: НЕ использовать готовую статическую сборку ort (download-binaries) — она требует AVX2/BMI2 и падает на старых процессорах с 0xc000001d. Там `ort` с `load-dynamic`, официальный `onnxruntime.dll` 1.32.0 из NuGet и msvcp140/vcruntime140 кладутся рядом с exe (`src-tauri/tauri.windows.conf.json`, шаг CI).
 - Версия Windows-сборки берётся из тега релиза (или `LiteApp/VERSION`), релиз общий с Mac: DMG + setup.exe. Программа на Windows ставится в `%LOCALAPPDATA%\QaztribberLight`, данные (модель, сессия, записи) в `%LOCALAPPDATA%\kz.aidilab.qaztribberlight`.
 
+- Запись: микрофон, системный звук, «система + микрофон». Mac — Core Audio process tap (`GigaKit/Audio/SystemAudioStream.swift`, macOS 14.2+, разрешение NSAudioCaptureUsageDescription; без разрешения тап отдаёт тишину). Windows — WASAPI loopback через cpal (`src-tauri/src/recorder.rs`, пропуски в тишине заполняются нулями по часам). Две дорожки сводятся в одну.
+
 `swift test` без Xcode не работает (нет XCTest). Машина: M2, 8 ГБ RAM.
 
 ## Модель
@@ -62,6 +64,7 @@ cargo run --release -p giga_engine --bin giga-cli -- "<папка модели>"
 - Приложение читает модель из `~/Library/Application Support/Qaztribber-Mac-ML2/models/multilingual_v2_rnnt` (есть `manifest.json` = установлена).
 - int8 выбирается автоматически: текст совпадает с fp32 на тестах kk/ru, в 3 раза быстрее (RTF ~0,05), пик RAM 1,2–1,8 ГБ.
 - Скачивание у пользователей: зеркало 1 — GitHub Release `model-v1` этого репо (CDN), зеркало 2 — `https://qaztribber.aidi-lab.kz/models/macos-native/v1/`. Канал VPS ~10–15 Мбит, не для массовой отдачи. Новая версия модели → новый тег `model-vN` и папка `vN`, поменять `ModelDownloader.modelVersion`.
+- **Windows использует модель `model-v2-win`** (папка `multilingual_v2_rnnt_u8`): тот же int8-энкодер, но веса MatMulInteger переведены из int8 в uint8 (+128, нулевые точки +128) — `tools/out/dist_win_v2/`. На x86 без VNNI (например, AMD Zen 3, старые Intel) ONNX Runtime считает U8S8 через vpmaddubsw с насыщением, и e2e теряет запятые; U8U8 — без насыщения, текст совпадает с Маком. Второе зеркало для Windows: `https://qaztribber.aidi-lab.kz/models/windows/v2/`.
 - CDN GigaAM (`cdn.chatwm.opensmodel.sberdevices.ru/GigaAM`) отдаёт только `.ckpt` для PyTorch, нативному приложению не подходит.
 
 ## Авторизация (как в multiQaztribber)

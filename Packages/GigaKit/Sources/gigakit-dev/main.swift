@@ -59,6 +59,17 @@ struct NoControl: TaskControl {
 let command = args.first ?? ""
 do {
     switch command {
+    case "record-system":
+        // gigakit-dev record-system <секунды> <out.m4a>: проверка захвата системного звука.
+        guard #available(macOS 14.2, *), args.count >= 3 else { fail("record-system <секунды> <out.m4a>, macOS 14.2+") }
+        let sys = SystemAudioStream()
+        sys.keepRecording = true
+        _ = try sys.start()
+        try await Task.sleep(nanoseconds: UInt64((Double(args[1]) ?? 5) * 1e9))
+        sys.stop()
+        let peak = sys.recorded.map(abs).max() ?? 0
+        print("Записано \(sys.recorded.count) отсчётов, пик \(peak)")
+        try AudioWriter.writeM4A(sys.recorded, to: url(args[2]))
     case "transcribe":
         let model = try loadModel()
         let samples = try AudioDecoder.decode(url: url(args[2]))
