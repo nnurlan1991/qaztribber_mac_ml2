@@ -80,7 +80,7 @@ cargo run --release -p giga_engine --bin giga-cli -- "<папка модели>"
 
 ## Релизы и сайт
 
-- Репозиторий `https://github.com/nnurlan1991/qaztribber_mac_ml2` (main). Релиз: поднять `LiteApp/VERSION` → `LiteApp/make_dmg.sh` → тег `vX.Y.Z` → `gh release create` с ассетом `QaztribberNative_macOS_arm64.dmg` (имя без версии, ссылка `releases/latest/download/...` стабильна). Приложения от 1.0.2 сами находят релиз и предлагают обновиться, поэтому релиз должен быть не draft/prerelease и иметь DMG с этим именем.
+- Репозиторий `https://github.com/nnurlan1991/qaztribber_mac_ml2` (main). Релиз: поднять `LiteApp/VERSION` → `LiteApp/make_dmg.sh` → тег `vX.Y.Z` → `gh release create --latest=false` с ассетом `QaztribberNative_macOS_arm64.dmg` (последним релиз делает CI, когда прикрепит установщик Windows; иначе кнопка Windows на сайте ~10 минут ведёт на 404) (имя без версии, ссылка `releases/latest/download/...` стабильна). Приложения от 1.0.2 сами находят релиз и предлагают обновиться, поэтому релиз должен быть не draft/prerelease и иметь DMG с этим именем.
 - Сайт `https://qaztribber.aidi-lab.kz`, страница продукта `/macos/`. Сервер `ssh -i ~/.ssh/ai_project1 ai@46.224.176.8`, webroot `/var/www/qaztribber/` (две «b»), nginx `/etc/nginx/sites-enabled/qaztribber.aidi-lab.kz`. Исходник страницы: `site/macos/index.html`.
 - Windows: после публикации релиза GitHub Actions сам прикрепляет `QaztribberLight_Windows_x64_setup.exe`; приложения Windows обновляются по нему (релиз без exe пропускают), Mac — по DMG. Страница `/windows/` (исходник `site/windows/index.html`).
 - Приложение не подписано Apple Developer ID. После установки: `xattr -cr "/Applications/Qaztribber Native.app"`.
