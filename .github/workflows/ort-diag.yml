@@ -1,0 +1,42 @@
+# Временная диагностика: одна и та же модель на одной машине через официальный onnxruntime.dll
+# и через статическую сборку ort (pyke). Сравнение текста e2e.
+name: ORT diag
+on:
+  push:
+    paths: [".github/workflows/ort-diag.yml"]
+jobs:
+  diag:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: WinApp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: WinApp
+      - name: Данные
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name"
+          gh release download model-v1 -R "${{ github.repository }}" -D model
+          curl -sSfL -o example.wav https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/example.wav
+          curl -sSfL -o long_example.wav https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/long_example.wav
+          curl -sSfL -o ort.nupkg "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg"
+          unzip -q -o ort.nupkg 'runtimes/win-x64/native/onnxruntime.dll' -d ort
+      - name: Официальный onnxruntime.dll
+        run: |
+          cargo build --release -p giga_engine --bin giga-cli
+          cp ort/runtimes/win-x64/native/onnxruntime.dll target/release/
+          for f in example long_example; do target/release/giga-cli.exe model $f.wav > dyn_$f.txt; cat dyn_$f.txt; done
+      - name: Статическая сборка ort
+        run: |
+          sed -i 's/^ort = { version = "=2.0.0-rc.15", default-features = false.*/ort = "=2.0.0-rc.15"/' engine/Cargo.toml
+          grep -n "^ort" engine/Cargo.toml
+          cargo build --release -p giga_engine --bin giga-cli --target-dir target_static
+          for f in example long_example; do target_static/release/giga-cli.exe model $f.wav > st_$f.txt; cat st_$f.txt; done
+      - name: Сравнение
+        run: for f in example long_example; do echo "== $f"; diff dyn_$f.txt st_$f.txt && echo "совпало"; done; true
