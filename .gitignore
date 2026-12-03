@@ -24,4 +24,4 @@ App/
 WinApp/target/
 WinApp/node_modules/
 WinApp/src-tauri/gen/
-WinApp/src-tauri/DirectML.dll
+WinApp/src-tauri/dlls/

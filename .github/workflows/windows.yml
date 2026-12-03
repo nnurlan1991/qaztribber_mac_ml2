@@ -53,12 +53,17 @@ jobs:
         run: npm ci
 
       # Сначала движок: при сборке ort кладёт DirectML.dll в target/release (ссылкой).
-      # Копия в src-tauri попадает в установщик (tauri.windows.conf.json) рядом с exe.
+      # ONNX Runtime требует msvcp140.dll (рантайм Visual C++), его нет на чистой Windows:
+      # кладём DLL рядом с exe (tauri.windows.conf.json), без отдельного установщика VC++.
       - name: Сборка движка
         run: |
           cargo build --release -p giga_engine --bin giga-cli
-          cp -L target/release/DirectML.dll src-tauri/DirectML.dll
-          ls -la src-tauri/DirectML.dll
+          mkdir -p src-tauri/dlls
+          cp -L target/release/DirectML.dll src-tauri/dlls/
+          for f in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do
+            cp "/c/Windows/System32/$f" src-tauri/dlls/
+          done
+          ls -la src-tauri/dlls
 
       - name: Сборка установщика
         run: npx tauri build --bundles nsis
