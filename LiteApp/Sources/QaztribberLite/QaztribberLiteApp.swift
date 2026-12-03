@@ -186,6 +186,7 @@ struct FileRow: View {
                 .foregroundStyle(.secondary)
                 if item.status == .processing {
                     ProgressView(value: item.progress).controlSize(.small)
+                    Text(item.stage).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
             }
         }
@@ -242,6 +243,10 @@ struct FileDetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
             actionBar
+
+            if !item.log.isEmpty || item.status == .queued {
+                StatusPanel(item: item)
+            }
 
             if let error = item.error {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).textSelection(.enabled)
@@ -350,6 +355,66 @@ struct EmptyStateView: View {
                 .font(.caption).foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Строка состояния: текущий этап, прошедшее время, журнал этапов.
+struct StatusPanel: View {
+    let item: FileItem
+    @State private var expanded = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if item.status == .processing || item.status == .queued {
+                    ProgressView().controlSize(.small)
+                } else {
+                    StatusIcon(status: item.status).font(.system(size: 14))
+                }
+                Text(item.stage).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if let started = item.startedAt {
+                    if item.status == .processing {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            Text(formatDuration(Date().timeIntervalSince(started))).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    } else if let finished = item.finishedAt {
+                        Text(formatDuration(finished.timeIntervalSince(started))).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+                if !item.log.isEmpty {
+                    Button { expanded.toggle() } label: {
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(expanded ? "Скрыть журнал" : "Показать журнал этапов")
+                }
+            }
+            if expanded && !item.log.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(item.log.enumerated()), id: \.offset) { i, line in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(String(format: "%6.1f с", line.t)).foregroundStyle(.tertiary)
+                                    Text(line.text).foregroundStyle(i == item.log.count - 1 ? .primary : .secondary)
+                                }
+                                .id(i)
+                            }
+                        }
+                        .font(.system(size: 11, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                    }
+                    .frame(maxHeight: 110)
+                    .onChange(of: item.log.count) { _, n in proxy.scrollTo(n - 1, anchor: .bottom) }
+                }
+            }
+        }
+        .padding(10)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.15)))
     }
 }
 

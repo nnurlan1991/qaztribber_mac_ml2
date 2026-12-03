@@ -33,6 +33,22 @@ public protocol TaskControl: Sendable {
     /// Вызывается между сегментами; может ждать (пауза, приоритет диктовки) или бросить CancellationError.
     func checkpoint() async throws
     func progress(processedSec: Double, totalSec: Double) async
+    /// Этапы распознавания для строки состояния. Реализация по умолчанию ничего не делает.
+    func stage(_ stage: TranscribeStage) async
+}
+
+public extension TaskControl {
+    func stage(_ stage: TranscribeStage) async {}
+}
+
+/// Этап распознавания длинной записи.
+public enum TranscribeStage: Sendable, Equatable {
+    /// Поиск речи (VAD) в записи длиной `totalSec`.
+    case detectingSpeech(totalSec: Double)
+    /// Запись разбита на `count` фрагментов (для коротких записей один фрагмент без VAD).
+    case segmented(count: Int, totalSec: Double)
+    /// Распознаётся фрагмент `index` (с 1) из `count`, границы в секундах.
+    case segment(index: Int, count: Int, start: Double, end: Double)
 }
 
 /// Порт `transcribe_longform`: VAD-сегментация, затем распознавание каждого сегмента с полным контекстом.
@@ -76,13 +92,16 @@ public enum LongformTranscriber {
             boundaries = samples.isEmpty ? [] : [(0, total)]
         } else {
             try await control?.checkpoint()
+            await control?.stage(.detectingSpeech(totalSec: total))
             let vad = try model.vad()
             let probs = try vad.speechProbabilities(samples)
             boundaries = Segmentation.boundaries(probs: probs, stepSec: vad.config.stepSec, total: total, options: options)
         }
+        await control?.stage(.segmented(count: boundaries.count, totalSec: total))
         await control?.progress(processedSec: 0, totalSec: total)
-        for (start, end) in boundaries {
+        for (i, (start, end)) in boundaries.enumerated() {
             try await control?.checkpoint()
+            await control?.stage(.segment(index: i + 1, count: boundaries.count, start: start, end: end))
             let lo = Int((start * sr).rounded(.toNearestOrEven))
             let hi = min(samples.count, Int((end * sr).rounded(.toNearestOrEven)))
             guard hi > lo else { continue }

@@ -9,8 +9,14 @@ final class LiteControl: TaskControl, @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private let onProgress: @Sendable (Double) -> Void
+    private let onStage: @Sendable (TranscribeStage) -> Void
 
-    init(onProgress: @escaping @Sendable (Double) -> Void) { self.onProgress = onProgress }
+    init(onProgress: @escaping @Sendable (Double) -> Void, onStage: @escaping @Sendable (TranscribeStage) -> Void) {
+        self.onProgress = onProgress
+        self.onStage = onStage
+    }
+
+    func stage(_ stage: TranscribeStage) async { onStage(stage) }
 
     func cancel() { lock.withLock { cancelled = true } }
 
@@ -38,6 +44,16 @@ struct FileItem: Identifiable, Equatable {
     var language = "auto"
     var transcript: Transcript?
     var error: String?
+    /// Текущий этап для строки состояния и журнал этапов (секунды от старта, текст).
+    var stage = ""
+    var log: [(t: Double, text: String)] = []
+    var startedAt: Date?
+    var finishedAt: Date?
+
+    static func == (a: FileItem, b: FileItem) -> Bool {
+        a.id == b.id && a.status == b.status && a.progress == b.progress && a.stage == b.stage
+            && a.log.count == b.log.count && a.transcript == b.transcript && a.error == b.error && a.duration == b.duration
+    }
 
     var canEnqueue: Bool { [.added, .failed, .cancelled, .done].contains(status) }
 }
@@ -167,6 +183,8 @@ final class LiteModel: ObservableObject {
         items[i].progress = 0
         items[i].error = nil
         items[i].language = language
+        items[i].stage = queue.isEmpty && worker == nil ? "Запуск…" : "В очереди: перед ним \(queue.count + (worker == nil ? 0 : 1)) \(plural(queue.count + (worker == nil ? 0 : 1), "файл", "файла", "файлов"))"
+        items[i].log = []
         queue.append(id)
         startWorker()
     }
@@ -202,42 +220,86 @@ final class LiteModel: ObservableObject {
         }
     }
 
+    /// Новый этап: строка состояния + запись в журнал.
+    private func setStage(_ id: FileItem.ID, _ text: String) {
+        guard let j = index(id) else { return }
+        items[j].stage = text
+        let t = items[j].startedAt.map { Date().timeIntervalSince($0) } ?? 0
+        items[j].log.append((t, text))
+        NSLog("Qaztribber: [%@] %.1f с %@", items[j].name, t, text)
+    }
+
     private func run(_ id: FileItem.ID) async {
         guard let i = index(id) else { return }
         let url = items[i].url
         let lang = items[i].language
         items[i].status = .processing
         items[i].progress = 0
-        let control = LiteControl { p in
+        items[i].log = []
+        items[i].startedAt = Date()
+        items[i].finishedAt = nil
+        let control = LiteControl(onProgress: { p in
             Task { @MainActor [weak self] in
                 if let self, let j = self.index(id) { self.items[j].progress = p }
             }
-        }
+        }, onStage: { stage in
+            Task { @MainActor [weak self] in self?.setStage(id, Self.describe(stage)) }
+        })
         self.control = control
         do {
+            setStage(id, "Чтение и декодирование аудио в 16 кГц…")
             let samples = try await Task.detached(priority: .userInitiated) { try AudioDecoder.decode(url: url) }.value
+            setStage(id, "Аудио прочитано: \(formatDuration(Double(samples.count) / 16_000))")
             try await control.checkpoint()
+            if model == nil {
+                setStage(id, "Загрузка модели в память…")
+                let started = Date()
+                _ = try await loadedModel()
+                setStage(id, String(format: "Модель загружена за %.1f с", Date().timeIntervalSince(started)))
+            } else {
+                setStage(id, "Модель уже в памяти")
+            }
             let model = try await loadedModel()
             let result = try await Task.detached(priority: .userInitiated) {
                 try await LongformTranscriber.transcribe(model: model, samples: samples, language: lang,
                                                          wordTimestamps: false, control: control)
             }.value
+            await Task.yield()
             if let j = index(id) {
                 items[j].transcript = result
                 items[j].status = .done
                 items[j].progress = 1
+                items[j].finishedAt = Date()
+                let took = Date().timeIntervalSince(items[j].startedAt ?? Date())
+                setStage(id, String(format: "Готово за %@ (в %.0f раз быстрее записи)", formatDuration(took),
+                                    result.duration / max(took, 0.1)))
             }
             NSLog("Qaztribber: готово %@, %.1f с аудио", url.lastPathComponent, result.duration)
         } catch is CancellationError {
             if let j = index(id) { items[j].status = .cancelled }
+            setStage(id, "Отменено")
         } catch {
             if let j = index(id) {
                 items[j].status = .failed
                 items[j].error = error.localizedDescription
             }
+            setStage(id, "Ошибка: \(error.localizedDescription)")
             NSLog("Qaztribber: ошибка %@: %@", url.lastPathComponent, error.localizedDescription)
         }
         self.control = nil
+    }
+
+    private nonisolated static func describe(_ stage: TranscribeStage) -> String {
+        switch stage {
+        case .detectingSpeech(let total):
+            return "Поиск речи (VAD) в записи \(formatDuration(total))…"
+        case .segmented(let count, let total):
+            if count == 1 { return "Короткая запись \(formatDuration(total)): распознаётся целиком" }
+            return "Разбито по паузам на \(count) \(plural(count, "фрагмент", "фрагмента", "фрагментов"))"
+        case .segment(let index, let count, let start, let end):
+            return count == 1 ? "Распознавание…"
+                : "Распознавание фрагмента \(index) из \(count) (\(formatDuration(start))–\(formatDuration(end)))"
+        }
     }
 
     // MARK: Микрофон
@@ -330,4 +392,12 @@ final class LiteModel: ObservableObject {
             .joined(separator: "\n")
         do { try body.write(to: url, atomically: true, encoding: .utf8) } catch { self.error = error.localizedDescription }
     }
+}
+
+/// Склонение: 1 фрагмент, 2 фрагмента, 5 фрагментов.
+func plural(_ n: Int, _ one: String, _ few: String, _ many: String) -> String {
+    let n10 = n % 10, n100 = n % 100
+    if n10 == 1 && n100 != 11 { return one }
+    if (2...4).contains(n10) && !(12...14).contains(n100) { return few }
+    return many
 }
