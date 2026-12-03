@@ -42,6 +42,7 @@ struct GateCard<Content: View>: View {
                 Text(subtitle).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             content.frame(width: 340)
+            Text("Версия \(Updater.currentVersion)").font(.caption).foregroundStyle(.tertiary)
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

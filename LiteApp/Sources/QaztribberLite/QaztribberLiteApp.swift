@@ -211,15 +211,23 @@ struct FileListView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if model.loadingModel || model.isWorking {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(model.loadingModel ? "Загрузка модели…" : "Идёт распознавание").font(.caption)
-                    Spacer()
+            VStack(spacing: 0) {
+                if model.loadingModel || model.isWorking {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(model.loadingModel ? "Загрузка модели…" : "Идёт распознавание").font(.caption)
+                        Spacer()
+                    }
+                    .padding(8)
                 }
-                .padding(8)
-                .background(.bar)
+                Divider()
+                Text("Qaztribber Native \(Updater.currentVersion)")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .help("Версия приложения. Обновления: меню Qaztribber Native → «Проверить обновления…»")
             }
+            .background(.bar)
         }
     }
 }
