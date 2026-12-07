@@ -85,29 +85,9 @@ final class AuthModel: ObservableObject {
         googleTask = Task {
             defer { waitingForBrowser = false }
             do {
-                struct Start: Decodable { let sessionId: String; let authUrl: String }
-                var req = URLRequest(url: URL(string: "\(Firebase.authServer)/api/auth/google/start")!)
-                req.httpMethod = "POST"
-                let (data, _) = try await URLSession.shared.data(for: req)
-                let start = try JSONDecoder().decode(Start.self, from: data)
-                NSWorkspace.shared.open(URL(string: Firebase.authServer + start.authUrl)!)
-                struct Poll: Decodable { let status: String; let customToken: String?; let error: String? }
-                for _ in 0..<300 {
-                    try await Task.sleep(nanoseconds: 1_000_000_000)
-                    let url = URL(string: "\(Firebase.authServer)/api/auth/google/poll?session=\(start.sessionId)")!
-                    guard let (pd, _) = try? await URLSession.shared.data(from: url),
-                          let poll = try? JSONDecoder().decode(Poll.self, from: pd) else { continue }
-                    if poll.status == "done", let token = poll.customToken {
-                        busy = true
-                        defer { busy = false }
-                        let json = try await identity("signInWithCustomToken", ["token": token, "returnSecureToken": true])
-                        try await completeSignIn(json, fallbackEmail: "")
-                        NSApp.activate(ignoringOtherApps: true)
-                        return
-                    }
-                    if poll.status == "error" { throw AuthError(message: poll.error ?? "Ошибка входа через Google") }
-                }
-                throw AuthError(message: "Время ожидания истекло: вход в браузере не завершён за 5 минут")
+                let json = try await googleIdentity()
+                try await completeSignIn(json, fallbackEmail: "")
+                NSApp.activate(ignoringOtherApps: true)
             } catch is CancellationError {
             } catch let e as URLError {
                 error = "Нет связи с сервером авторизации (\(e.code.rawValue))"
@@ -115,6 +95,28 @@ final class AuthModel: ObservableObject {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    /// Браузерный вход Google: возвращает свежие токены Firebase, не меняя текущую сессию.
+    private func googleIdentity() async throws -> [String: Any] {
+        struct Start: Decodable { let sessionId: String; let authUrl: String }
+        var req = URLRequest(url: URL(string: "\(Firebase.authServer)/api/auth/google/start")!)
+        req.httpMethod = "POST"
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let start = try JSONDecoder().decode(Start.self, from: data)
+        NSWorkspace.shared.open(URL(string: Firebase.authServer + start.authUrl)!)
+        struct Poll: Decodable { let status: String; let customToken: String?; let error: String? }
+        for _ in 0..<300 {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            let url = URL(string: "\(Firebase.authServer)/api/auth/google/poll?session=\(start.sessionId)")!
+            guard let (pd, _) = try? await URLSession.shared.data(from: url),
+                  let poll = try? JSONDecoder().decode(Poll.self, from: pd) else { continue }
+            if poll.status == "done", let token = poll.customToken {
+                return try await identity("signInWithCustomToken", ["token": token, "returnSecureToken": true])
+            }
+            if poll.status == "error" { throw AuthError(message: poll.error ?? "Ошибка входа через Google") }
+        }
+        throw AuthError(message: "Время ожидания истекло: вход в браузере не завершён за 5 минут")
     }
 
     func cancelGoogle() { googleTask?.cancel() }
@@ -126,6 +128,79 @@ final class AuthModel: ObservableObject {
         idToken = nil
         try? FileManager.default.removeItem(at: Self.sessionFile)
         state = .signedOut
+    }
+
+    // MARK: Удаление аккаунта
+
+    /// Email: повторный вход паролем, затем сервер удаляет Auth и users/{uid}.
+    func deleteAccount(password: String) async -> Bool {
+        guard let current = session else { return false }
+        error = nil
+        busy = true
+        defer { busy = false }
+        do {
+            let json = try await identity("signInWithPassword", [
+                "email": current.email, "password": password, "returnSecureToken": true,
+            ])
+            guard let token = json["idToken"] as? String else {
+                throw AuthError(message: "Пустой ответ сервера авторизации")
+            }
+            let claims = Self.claims(of: token)
+            let uid = (json["localId"] as? String) ?? (claims["user_id"] as? String) ?? ""
+            guard uid == current.uid else { throw AuthError(message: "Пароль относится к другому аккаунту") }
+            try await deleteAccountOnServer(idToken: token)
+            signOut()
+            return true
+        } catch let e as URLError {
+            error = "Нет связи с сервером (\(e.code.rawValue)). Аккаунт не удалён."
+        } catch {
+            self.error = error.localizedDescription
+        }
+        return false
+    }
+
+    /// Google: повторный вход в браузере; аккаунт должен совпасть с текущим.
+    func deleteAccountWithGoogle() {
+        guard let current = session else { return }
+        googleTask?.cancel()
+        error = nil
+        waitingForBrowser = true
+        googleTask = Task {
+            defer { waitingForBrowser = false; busy = false }
+            do {
+                let json = try await googleIdentity()
+                guard let token = json["idToken"] as? String else {
+                    throw AuthError(message: "Пустой ответ сервера авторизации")
+                }
+                let claims = Self.claims(of: token)
+                let uid = (json["localId"] as? String) ?? (claims["user_id"] as? String) ?? ""
+                guard uid == current.uid else {
+                    throw AuthError(message: "Выбран другой аккаунт. Для удаления войдите как \(current.email).")
+                }
+                busy = true
+                try await deleteAccountOnServer(idToken: token)
+                signOut()
+                NSApp.activate(ignoringOtherApps: true)
+            } catch is CancellationError {
+            } catch let e as URLError {
+                error = "Нет связи с сервером (\(e.code.rawValue)). Аккаунт не удалён."
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func deleteAccountOnServer(idToken: String) async throws {
+        var req = URLRequest(url: URL(string: "\(Firebase.authServer)/api/account")!)
+        req.httpMethod = "DELETE"
+        req.setValue("Bearer \(idToken)", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let message = (json?["message"] as? String) ?? (json?["error"] as? String)
+                ?? "Не удалось удалить аккаунт"
+            throw AuthError(message: message)
+        }
     }
 
     private func run(_ body: @escaping () async throws -> Void) {

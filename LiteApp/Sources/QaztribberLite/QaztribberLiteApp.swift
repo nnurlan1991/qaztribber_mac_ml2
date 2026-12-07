@@ -9,6 +9,13 @@ final class LiteAppDelegate: NSObject, NSApplicationDelegate {
         // Запуск без .app (swift run) тоже показывает окно и иконку в Dock.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        let refresh = [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                       NSApplication.didChangeOcclusionStateNotification]
+        for name in refresh {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { LiteModel.shared.refreshRecordingClock() }
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -67,93 +74,129 @@ struct MainView: View {
     @EnvironmentObject private var updater: Updater
     @State private var confirmUpdate = false
     @State private var dropTargeted = false
+    @State private var windowWidth: CGFloat = 1200
+
+    private var compactToolbar: Bool { windowWidth < 1400 }
+    private var narrowToolbar: Bool { windowWidth < 1000 }
 
     var body: some View {
-        NavigationSplitView {
-            FileListView()
-                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 400)
-        } detail: {
-            VStack(spacing: 0) {
-                if let error = model.error {
-                    HStack(alignment: .top) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        Text(error).textSelection(.enabled)
-                        Spacer()
-                        Button { model.error = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+        GeometryReader { geo in
+            NavigationSplitView {
+                FileListView()
+                    .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 400)
+            } detail: {
+                VStack(spacing: 0) {
+                    if let error = model.error {
+                        HStack(alignment: .top) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            Text(error).textSelection(.enabled)
+                            Spacer()
+                            Button { model.error = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                        }
+                        .padding(10)
+                        .background(.orange.opacity(0.12))
                     }
-                    .padding(10)
-                    .background(.orange.opacity(0.12))
-                }
-                if let item = model.selected {
-                    FileDetailView(item: item).id(item.id)
-                } else {
-                    EmptyStateView()
+                    if let item = model.selected {
+                        FileDetailView(item: item).id(item.id)
+                    } else {
+                        EmptyStateView()
+                    }
                 }
             }
+            .toolbar { toolbar }
+            .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+                for provider in providers {
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                        if let url { Task { @MainActor in model.add(urls: [url]) } }
+                    }
+                }
+                return !providers.isEmpty
+            }
+            .overlay {
+                if dropTargeted {
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
+                        .background(Color.accentColor.opacity(0.06))
+                        .padding(6)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onAppear { updateWindowWidth(geo.size.width) }
+            .onChange(of: geo.size.width) { _, width in updateWindowWidth(width) }
         }
-        .toolbar { toolbar }
-        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-            for provider in providers {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { Task { @MainActor in model.add(urls: [url]) } }
-                }
-            }
-            return !providers.isEmpty
-        }
-        .overlay {
-            if dropTargeted {
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
-                    .background(Color.accentColor.opacity(0.06))
-                    .padding(6)
-                    .allowsHitTesting(false)
-            }
+    }
+
+    private func updateWindowWidth(_ width: CGFloat) {
+        guard abs(windowWidth - width) > 1 else { return }
+        windowWidth = width
+    }
+
+    @ViewBuilder private func adaptiveLabel(_ title: String, systemImage: String, showTitle: Bool) -> some View {
+        if showTitle {
+            Label(title, systemImage: systemImage)
+        } else {
+            Label(title, systemImage: systemImage).labelStyle(.iconOnly)
         }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
-            Button { model.chooseFiles() } label: { Label("Добавить файлы", systemImage: "plus") }
-                .keyboardShortcut("o")
-                .help("Добавить аудио или видео (⌘O)")
+            Button { model.chooseFiles() } label: {
+                adaptiveLabel("Добавить файлы", systemImage: "plus", showTitle: !compactToolbar)
+            }
+            .keyboardShortcut("o")
+            .help("Добавить аудио или видео (⌘O)")
             Button { model.toggleRecording() } label: {
                 if model.isRecording {
-                    Label("Остановить запись", systemImage: "stop.circle.fill").foregroundStyle(.red)
+                    adaptiveLabel("Остановить", systemImage: "stop.circle.fill", showTitle: !compactToolbar)
+                        .foregroundStyle(.red)
                 } else {
-                    Label("Записать", systemImage: "mic")
+                    adaptiveLabel("Записать", systemImage: "mic", showTitle: !compactToolbar)
                 }
             }
             .keyboardShortcut("r")
             .help(model.isRecording ? "Остановить запись (⌘R)" : "Записать: \(model.recordSource.title.lowercased()) (⌘R)")
             if RecordSource.systemAvailable {
-                Picker("Источник записи", selection: $model.recordSource) {
+                Picker("Режим записи", selection: Binding(
+                    get: { model.currentRecordSource },
+                    set: { model.recordSource = $0 }
+                )) {
                     ForEach(RecordSource.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .fixedSize()
+                .frame(width: narrowToolbar ? 158 : (compactToolbar ? 176 : 190))
                 .disabled(model.isRecording)
-                .help("Что записывать: микрофон, системный звук (созвоны, видео) или всё вместе")
+                .help("Режим записи: \(model.currentRecordSource.title)")
+            } else {
+                Label("Микрофон", systemImage: "mic")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .help("Режим записи: Микрофон")
             }
-        }
-        ToolbarItemGroup(placement: .primaryAction) {
-            updateButton
             if model.isRecording {
                 HStack(spacing: 6) {
                     Image(systemName: "record.circle.fill").foregroundStyle(.red)
-                    Text(String(format: "%d:%02d", Int(model.recordSeconds) / 60, Int(model.recordSeconds) % 60))
+                    Text(formatTimer(model.recordSeconds))
                         .monospacedDigit()
-                    ProgressView(value: Double(model.recordLevel + 80), total: 80).frame(width: 80)
+                        .frame(minWidth: 42, alignment: .trailing)
+                    if !narrowToolbar {
+                        ProgressView(value: Double(model.recordLevel + 80), total: 80)
+                            .frame(width: compactToolbar ? 55 : 80)
+                    }
                 }
+                .accessibilityLabel("Идёт запись: \(formatTimer(model.recordSeconds))")
             }
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            updateButton(compact: compactToolbar)
             Picker("Язык", selection: $model.language) {
                 Text("Язык: авто").tag("auto")
                 ForEach(model.languages, id: \.code) { Text($0.name).tag($0.code) }
             }
-            .frame(width: 170)
+            .frame(width: narrowToolbar ? 105 : (compactToolbar ? 130 : 170))
             .help("Язык для следующих распознаваний")
             Button { model.enqueueAll() } label: {
-                Label("Транскрибировать все", systemImage: "text.badge.plus")
+                adaptiveLabel("Транскрибировать все", systemImage: "text.badge.plus", showTitle: !compactToolbar)
             }
             .disabled(model.pendingCount == 0)
             .help("Поставить в очередь все нераспознанные файлы")
@@ -163,17 +206,23 @@ struct MainView: View {
 
 extension MainView {
     /// Кнопка появляется, только когда на GitHub есть версия новее.
-    @ViewBuilder var updateButton: some View {
+    @ViewBuilder func updateButton(compact: Bool) -> some View {
         switch updater.state {
         case .downloading, .installing:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text(updater.state == .downloading ? "Скачивание обновления…" : "Установка…").foregroundStyle(.secondary)
+                if !compact {
+                    Text(updater.state == .downloading ? "Скачивание обновления…" : "Установка…").foregroundStyle(.secondary)
+                }
             }
         default:
             if let release = updater.available {
                 Button { confirmUpdate = true } label: {
-                    Label("Обновить до \(release.version)", systemImage: "arrow.down.circle.fill")
+                    if compact {
+                        Image(systemName: "arrow.down.circle.fill")
+                    } else {
+                        Label("Обновить до \(release.version)", systemImage: "arrow.down.circle.fill")
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .help(updater.state.failedMessage ?? "Скачать и установить версию \(release.version)")
@@ -222,6 +271,8 @@ enum Credits {
 
 struct FileListView: View {
     @EnvironmentObject private var model: LiteModel
+    @EnvironmentObject private var auth: AuthModel
+    @State private var showAccount = false
 
     var body: some View {
         List(selection: $model.selection) {
@@ -255,6 +306,26 @@ struct FileListView: View {
                     .padding(8)
                 }
                 Divider()
+                if auth.state != .signedOut, let session = auth.session {
+                    Button { showAccount = true } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.crop.circle")
+                                .font(.system(size: 20)).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(session.email).lineLimit(1).truncationMode(.middle)
+                                Text(session.provider == "google" ? "Google" : "Email")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .help("Учётная запись: \(session.email)")
+                    Divider()
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Qaztribber Native \(Updater.currentVersion)")
                         .help("Версия приложения. Обновления: меню Qaztribber Native → «Проверить обновления…»")
@@ -268,6 +339,7 @@ struct FileListView: View {
             }
             .background(.bar)
         }
+        .sheet(isPresented: $showAccount) { AccountView() }
     }
 }
 
@@ -521,5 +593,11 @@ struct StatusPanel: View {
 
 func formatDuration(_ seconds: Double) -> String {
     let s = Int(seconds.rounded())
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+}
+
+/// Часы записи: секунды только увеличиваются, без округления вверх и скачков.
+func formatTimer(_ seconds: Double) -> String {
+    let s = max(0, Int(seconds))
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
 }

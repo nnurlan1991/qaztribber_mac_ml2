@@ -111,13 +111,17 @@ final class LiteModel: ObservableObject {
     @Published var error: String?
     @Published private(set) var loadingModel = false
     @Published private(set) var isRecording = false
+    @Published private(set) var recordingSource: RecordSource?
     @Published var recordLevel: Float = -80
-    @Published var recordSeconds: Double = 0
+    @Published private(set) var recordSeconds: Double = 0
     @Published var recordSource: RecordSource =
         RecordSource(rawValue: UserDefaults.standard.string(forKey: "recordSource") ?? "") ?? .mic {
         didSet { UserDefaults.standard.set(recordSource.rawValue, forKey: "recordSource") }
     }
     @Published private(set) var languages: [(code: String, name: String)] = []
+
+    /// Источник, который реально записывается сейчас. До старта показываем выбранный в переключателе.
+    var currentRecordSource: RecordSource { recordingSource ?? recordSource }
 
     private var model: GigaModel?
     private var unloadTask: Task<Void, Never>?
@@ -130,6 +134,10 @@ final class LiteModel: ObservableObject {
     private var mic: MicrophoneStream?
     private var system: AnyObject? // SystemAudioStream (macOS 14.2+)
     private var recordTasks: [Task<Void, Never>] = []
+    private var recordLevels: [Int: Float] = [:]
+    private var recordTimer: Timer?
+    private var recordStartedAt: TimeInterval?
+    private var recordingActivity: NSObjectProtocol?
 
     init() {
         reloadManifest()
@@ -458,28 +466,59 @@ final class LiteModel: ObservableObject {
                 }
             } catch {
                 stopStreams()
+                recordingSource = nil
                 self.error = error.localizedDescription
                 return
             }
             error = nil
+            recordLevels = [:]
             recordSeconds = 0
             recordLevel = -80
+            recordingSource = source
+            recordStartedAt = ProcessInfo.processInfo.systemUptime
             isRecording = true
-            // Время считает первый поток (системный, если он есть), уровень — громкий из двух.
+            startRecordTimer()
+            recordingActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleSystemSleepDisabled],
+                reason: "Непрерывная запись звука")
             for (index, stream) in streams.enumerated() {
                 recordTasks.append(Task { [weak self] in
                     for await packet in stream {
                         guard let self else { return }
-                        if index == 0 {
-                            self.recordSeconds += Double(packet.samples.count) / 16_000
-                            self.recordLevel = packet.levelDB
-                        } else {
-                            self.recordLevel = max(self.recordLevel, packet.levelDB)
-                        }
+                        self.recordLevels[index] = packet.levelDB
+                        self.recordLevel = self.recordLevels.values.max() ?? -80
                     }
                 })
             }
         }
+    }
+
+    /// Часы записи не зависят от аудиопакетов и частоты обновления SwiftUI: после возвращения
+    /// из фона показывается фактическое время, без накопленных скачков.
+    private func startRecordTimer() {
+        recordTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshRecordingClock() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        recordTimer = timer
+        refreshRecordingClock()
+    }
+
+    func refreshRecordingClock() {
+        guard isRecording, let started = recordStartedAt else { return }
+        recordSeconds = max(0, ProcessInfo.processInfo.systemUptime - started)
+    }
+
+    private func endRecordingSession() {
+        recordTimer?.invalidate()
+        recordTimer = nil
+        recordStartedAt = nil
+        if let recordingActivity {
+            ProcessInfo.processInfo.endActivity(recordingActivity)
+            self.recordingActivity = nil
+        }
+        recordLevels = [:]
     }
 
     /// Останавливает захват и возвращает записанное (при двух источниках — сведённое в одну дорожку).
@@ -498,14 +537,17 @@ final class LiteModel: ObservableObject {
         mic = nil
         recordTasks.forEach { $0.cancel() }
         recordTasks.removeAll()
+        endRecordingSession()
         return parts.count == 2 ? AudioMixer.mix(parts[0], parts[1]) : (parts.first ?? [])
     }
 
     /// Запись сохраняется в m4a и попадает в список, как обычный файл.
     private func stopRecording() {
         guard isRecording else { return }
+        refreshRecordingClock()
         let samples = stopStreams()
         isRecording = false
+        recordingSource = nil
         guard !samples.isEmpty else { return }
         if samples.allSatisfy({ $0 == 0 }) {
             error = "Запись пустая. Если записывали системный звук, разрешите его в Системных настройках → Конфиденциальность и безопасность → Запись экрана и системного аудио."

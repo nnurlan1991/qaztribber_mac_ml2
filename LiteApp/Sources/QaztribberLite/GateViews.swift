@@ -139,6 +139,90 @@ struct PendingView: View {
     }
 }
 
+struct AccountView: View {
+    @EnvironmentObject private var auth: AuthModel
+    @EnvironmentObject private var model: LiteModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+    @State private var passwordAlert = false
+    @State private var password = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Учётная запись").font(.title2.weight(.semibold))
+                Spacer()
+                Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            if let session = auth.session {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .font(.system(size: 40)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(session.email).font(.headline).lineLimit(1).truncationMode(.middle)
+                        if !session.displayName.isEmpty {
+                            Text(session.displayName).foregroundStyle(.secondary)
+                        }
+                        Text(session.provider == "google" ? "Вход через Google" : "Вход по email и паролю")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(auth.state == .approved ? "Доступ одобрен" : "Ожидает одобрения")
+                            .font(.caption).foregroundStyle(auth.state == .approved ? .green : .orange)
+                    }
+                }
+            }
+            if let error = auth.error {
+                Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+            }
+            if auth.waitingForBrowser {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Подтвердите вход в браузере…").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Отмена") { auth.cancelGoogle() }
+                }
+            }
+            Divider()
+            HStack {
+                Button("Выйти из аккаунта") {
+                    auth.signOut()
+                    dismiss()
+                }
+                Spacer()
+                Button("Удалить аккаунт…", role: .destructive) { confirmDelete = true }
+                    .disabled(auth.busy || auth.waitingForBrowser || model.isRecording)
+            }
+            Text(model.isRecording
+                 ? "Остановите запись перед удалением аккаунта."
+                 : "Удаление необратимо: будут удалены аккаунт и доступ к приложению. Локальные записи и модель останутся на компьютере.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(24)
+        .frame(width: 440)
+        .confirmationDialog("Удалить аккаунт?", isPresented: $confirmDelete) {
+            Button("Продолжить", role: .destructive) {
+                if auth.session?.provider == "google" {
+                    auth.deleteAccountWithGoogle()
+                } else {
+                    password = ""
+                    passwordAlert = true
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Будут удалены аккаунт \(auth.session?.email ?? "") и его данные на сервере. Восстановить доступ будет нельзя.")
+        }
+        .alert("Подтвердите паролем", isPresented: $passwordAlert) {
+            SecureField("Пароль", text: $password)
+            Button("Удалить", role: .destructive) {
+                Task { if await auth.deleteAccount(password: password) { dismiss() } }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Введите пароль от \(auth.session?.email ?? ""), чтобы удалить аккаунт.")
+        }
+    }
+}
+
 struct DownloadView: View {
     @ObservedObject var downloader: ModelDownloader
     let onDone: @MainActor () -> Void

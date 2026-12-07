@@ -35,6 +35,8 @@ struct StoredSession {
 pub struct AuthSnapshot {
     state: &'static str, // loading | signedOut | pending | approved
     email: String,
+    display_name: String,
+    provider: String,
     error: Option<String>,
     busy: bool,
     waiting_for_browser: bool,
@@ -138,6 +140,8 @@ impl AuthState {
         AuthSnapshot {
             state: i.state,
             email: i.session.as_ref().map(|s| s.email.clone()).unwrap_or_default(),
+            display_name: i.session.as_ref().map(|s| s.display_name.clone()).unwrap_or_default(),
+            provider: i.session.as_ref().map(|s| s.provider.clone()).unwrap_or_default(),
             error: i.error.clone(),
             busy: i.busy,
             waiting_for_browser: i.waiting,
@@ -288,6 +292,24 @@ impl AuthState {
         self.ensure_user_document().await?;
         Ok(())
     }
+
+    async fn delete_account_on_server(&self, id_token: &str) -> Result<(), AErr> {
+        let resp = self
+            .http
+            .delete(format!("{AUTH_SERVER}/api/account"))
+            .bearer_auth(id_token)
+            .send()
+            .await?;
+        let ok = resp.status().is_success();
+        let v: Value = resp.json().await.unwrap_or(Value::Null);
+        if !ok {
+            let msg = str_of(&v, "message")
+                .or_else(|| str_of(&v, "error"))
+                .unwrap_or_else(|| "Не удалось удалить аккаунт".into());
+            return Err(AErr::Net(msg));
+        }
+        Ok(())
+    }
 }
 
 fn emit(app: &AppHandle) {
@@ -423,10 +445,7 @@ pub async fn auth_sign_up(app: AppHandle, email: String, password: String) -> Re
     Ok(password_auth(app, "signUp", email, password).await)
 }
 
-/// Вход через Google как в multiQaztribber: сервер открывает страницу входа в браузере,
-/// приложение опрашивает результат и получает customToken.
-#[tauri::command]
-pub async fn auth_google(app: AppHandle) -> Result<(), String> {
+async fn google_flow(app: AppHandle, delete_account: bool) -> Result<(), String> {
     let st = app.state::<AuthState>();
     let gen = st.google_gen.fetch_add(1, Ordering::SeqCst) + 1;
     {
@@ -469,12 +488,30 @@ pub async fn auth_google(app: AppHandle) -> Result<(), String> {
                         emit(&app);
                         let v = st.identity("signInWithCustomToken", json!({"token": token, "returnSecureToken": true})).await;
                         let r = match v {
+                            Ok(v) if delete_account => {
+                                let id_token = str_of(&v, "idToken").unwrap_or_default();
+                                let c = claims(&id_token);
+                                let uid = str_of(&v, "localId").or_else(|| str_of(&c, "user_id")).unwrap_or_default();
+                                let current = st.inner.lock().unwrap().session.clone();
+                                match current {
+                                    Some(s) if s.uid == uid => st.delete_account_on_server(&id_token).await,
+                                    Some(s) => Err(AErr::Net(format!(
+                                        "Выбран другой аккаунт. Для удаления войдите как {}.",
+                                        s.email
+                                    ))),
+                                    None => Err(AErr::Net("Нет текущей сессии".into())),
+                                }
+                            }
                             Ok(v) => st.complete_sign_in(v, "").await,
                             Err(e) => Err(e),
                         };
                         st.inner.lock().unwrap().busy = false;
                         r?;
-                        refresh_status(&app).await;
+                        if delete_account {
+                            st.sign_out_inner();
+                        } else {
+                            refresh_status(&app).await;
+                        }
                         if let Some(w) = app.get_webview_window("main") {
                             let _ = w.set_focus();
                         }
@@ -501,6 +538,18 @@ pub async fn auth_google(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Вход через Google как в multiQaztribber: сервер открывает страницу входа в браузере,
+/// приложение опрашивает результат и получает customToken.
+#[tauri::command]
+pub async fn auth_google(app: AppHandle) -> Result<(), String> {
+    google_flow(app, false).await
+}
+
+#[tauri::command]
+pub async fn auth_delete_account_google(app: AppHandle) -> Result<(), String> {
+    google_flow(app, true).await
+}
+
 #[tauri::command]
 pub fn auth_cancel_google(app: AppHandle) {
     let st = app.state::<AuthState>();
@@ -515,6 +564,30 @@ pub fn auth_sign_out(app: AppHandle) {
     st.sign_out_inner();
     st.inner.lock().unwrap().error = None;
     emit(&app);
+}
+
+#[tauri::command]
+pub async fn auth_delete_account(app: AppHandle, password: String) -> AuthSnapshot {
+    run_auth(app, move |app| async move {
+        let st = app.state::<AuthState>();
+        let current = st.inner.lock().unwrap().session.clone().ok_or(AErr::Fatal("Нет сессии".into()))?;
+        let v = st
+            .identity(
+                "signInWithPassword",
+                json!({"email": current.email, "password": password, "returnSecureToken": true}),
+            )
+            .await?;
+        let id_token = str_of(&v, "idToken").ok_or(AErr::Net("Пустой ответ сервера авторизации".into()))?;
+        let c = claims(&id_token);
+        let uid = str_of(&v, "localId").or_else(|| str_of(&c, "user_id")).unwrap_or_default();
+        if uid != current.uid {
+            return Err(AErr::Net("Пароль относится к другому аккаунту".into()));
+        }
+        st.delete_account_on_server(&id_token).await?;
+        st.sign_out_inner();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]

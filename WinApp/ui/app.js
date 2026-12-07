@@ -26,6 +26,7 @@ const state = {
   working: false,
   loadingModel: false,
   recording: false,
+  recordingSource: null,
   extensions: [],
   error: null,
 };
@@ -36,6 +37,12 @@ let nextId = 1;
 
 function formatDuration(sec) {
   const s = Math.max(0, Math.round(sec));
+  const p = (n) => String(n).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}` : `${Math.floor(s / 60)}:${p(s % 60)}`;
+}
+
+function formatTimer(sec) {
+  const s = Math.max(0, Math.floor(sec));
   const p = (n) => String(n).padStart(2, "0");
   return s >= 3600 ? `${Math.floor(s / 3600)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}` : `${Math.floor(s / 60)}:${p(s % 60)}`;
 }
@@ -144,6 +151,10 @@ async function onAuth(a) {
   const wasApproved = state.auth && state.auth.state === "approved";
   state.auth = a;
   if (a.state === "approved" && !wasApproved) await checkModel(true);
+  if (a.state === "signedOut") {
+    for (const id of ["account-dialog", "password-dialog"]) if ($(id).open) $(id).close();
+    $("account-google-wait").hidden = true;
+  }
   renderGate();
   renderMenu();
 }
@@ -438,7 +449,6 @@ setInterval(() => {
   const item = selected();
   const e = $("elapsed");
   if (item && e && item.status === "processing" && item.startedAt) e.textContent = formatDuration((Date.now() - item.startedAt) / 1000);
-  if (state.recording) $("rec-time").textContent = formatDuration(recSeconds);
 }, 1000);
 
 async function copyText(item) {
@@ -563,6 +573,10 @@ function recordSource() {
   return RECORD_SOURCES[v] ? v : "mic";
 }
 
+function currentRecordSource() {
+  return state.recording && state.recordingSource ? state.recordingSource : recordSource();
+}
+
 async function toggleRecording() {
   if (state.recording) {
     state.recording = false;
@@ -571,15 +585,20 @@ async function toggleRecording() {
       const path = await invoke("record_stop");
       if (path) addPaths([path]);
     } catch (e) { showError(String(e)); }
+    state.recordingSource = null;
+    renderRecording();
   } else {
+    const source = recordSource();
     try {
-      await invoke("record_start", { source: recordSource() });
       recSeconds = 0;
+      const status = await invoke("record_start", { source });
+      recSeconds = Math.max(recSeconds, status.seconds || 0);
+      state.recordingSource = status.source || source;
       state.recording = true;
       state.error = null;
       renderError();
     } catch (e) {
-      showError(recordSource() === "system"
+      showError(source === "system"
         ? `${e}. Проверьте, что колонки или наушники подключены.`
         : `${e}. Проверьте, что микрофон подключён и разрешён: Параметры Windows → Конфиденциальность → Микрофон.`);
     }
@@ -588,15 +607,18 @@ async function toggleRecording() {
 }
 
 function renderRecording() {
-  $("rec-indicator").hidden = !state.recording;
+  const source = currentRecordSource();
+  const what = RECORD_SOURCES[source].toLowerCase();
+  $("rec-indicator").classList.toggle("idle", !state.recording);
+  $("rec-indicator").setAttribute("aria-hidden", String(!state.recording));
   $("btn-record").classList.toggle("recording", state.recording);
   $("btn-record-label").textContent = state.recording ? "Остановить запись" : "Записать";
-  const what = RECORD_SOURCES[recordSource()].toLowerCase();
   $("btn-record").title = state.recording ? "Остановить запись (Ctrl+R)" : `Записать: ${what} (Ctrl+R)`;
-  $("record-source").value = recordSource();
+  $("record-source").value = source;
   $("record-source").disabled = state.recording;
+  $("record-source").title = `Режим записи: ${RECORD_SOURCES[source]}`;
   $("empty-record-label").textContent = `Записать: ${what}`;
-  $("rec-time").textContent = formatDuration(recSeconds);
+  $("rec-time").textContent = formatTimer(recSeconds);
 }
 
 // ───────────── Обновления ─────────────
@@ -606,12 +628,14 @@ function renderUpdate() {
   const u = state.update || {};
   if (u.state === "downloading" || u.state === "installing") {
     box.replaceChildren(el("div", { class: "row" }, el("div", { class: "spinner small" }),
-      el("span", { class: "muted" }, u.state === "downloading" ? "Скачивание обновления…" : "Установка…")));
+      el("span", { class: "muted wide-label" }, u.state === "downloading" ? "Скачивание обновления…" : "Установка…")));
   } else if (u.available) {
     box.replaceChildren(el("button", {
       class: "btn primary", title: u.error || `Скачать и установить версию ${u.available.version}`,
       onclick: confirmUpdate,
-    }, `⬇ Обновить до ${u.available.version}`));
+    },
+      el("span", { class: "wide-label" }, `⬇ Обновить до ${u.available.version}`),
+      el("span", { class: "compact-icon" }, "⬇")));
   } else {
     box.replaceChildren();
   }
@@ -648,6 +672,64 @@ function renderMenu() {
   const b = $("menu-signout");
   b.hidden = !a || a.state === "signedOut";
   b.textContent = a && a.email ? `Выйти из аккаунта (${a.email})` : "Выйти из аккаунта";
+  renderAccount();
+}
+
+// ───────────── Учётная запись ─────────────
+
+function renderAccount() {
+  const a = state.auth;
+  const visible = !!(a && a.state !== "signedOut" && a.email);
+  $("account-box").hidden = !visible;
+  if (!visible) return;
+  $("account-email").textContent = a.email;
+  $("account-provider").textContent = a.provider === "google" ? "Google" : "Email";
+  $("account-avatar").textContent = (a.email[0] || "?").toUpperCase();
+  $("account-dialog-email").textContent = a.email;
+  $("account-dialog-name").textContent = a.displayName || "";
+  $("account-dialog-name").hidden = !a.displayName;
+  $("account-dialog-provider").textContent = a.provider === "google" ? "Вход через Google" : "Вход по email и паролю";
+  $("account-dialog-status").textContent = a.state === "approved" ? "Доступ одобрен" : "Ожидает одобрения";
+}
+
+function openAccount() {
+  renderAccount();
+  $("account-error").hidden = true;
+  $("account-google-wait").hidden = true;
+  $("account-dialog").showModal();
+}
+
+async function deleteAccount() {
+  const a = state.auth;
+  if (!a) return;
+  if (state.recording) {
+    $("account-error").textContent = "Остановите запись перед удалением аккаунта.";
+    $("account-error").hidden = false;
+    return;
+  }
+  const ok = await dialog("Удалить аккаунт?",
+    `Будут удалены аккаунт ${a.email} и его данные на сервере. Восстановить доступ будет нельзя.`,
+    [{ label: "Отмена", value: false }, { label: "Продолжить", value: true, primary: true }]);
+  if (!ok) return;
+  $("account-error").hidden = true;
+  if (a.provider === "google") {
+    $("account-google-wait").hidden = false;
+    await invoke("auth_delete_account_google").catch((e) => showError(String(e)));
+    $("account-google-wait").hidden = true;
+    if (!state.auth || state.auth.state === "signedOut") {
+      $("account-dialog").close();
+    } else if (state.auth.error) {
+      $("account-error").textContent = state.auth.error;
+      $("account-error").hidden = false;
+    }
+  } else {
+    $("account-dialog").close();
+    $("delete-email").textContent = `Введите пароль от ${a.email}, чтобы удалить аккаунт.`;
+    $("delete-password").value = "";
+    $("delete-error").hidden = true;
+    $("password-dialog").showModal();
+    $("delete-password").focus();
+  }
 }
 
 function renderError() {
@@ -683,6 +765,26 @@ function setupApp() {
     if (action === "about") about();
     if (action === "signout") invoke("auth_sign_out");
   };
+  $("account-box").onclick = openAccount;
+  $("account-close").onclick = () => $("account-dialog").close();
+  $("account-signout").onclick = () => { $("account-dialog").close(); invoke("auth_sign_out"); };
+  $("account-delete").onclick = deleteAccount;
+  $("account-google-cancel").onclick = () => invoke("auth_cancel_google");
+  $("account-dialog").addEventListener("click", (e) => { if (e.target === $("account-dialog")) $("account-dialog").close(); });
+  $("delete-cancel").onclick = () => $("password-dialog").close();
+  $("delete-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const submit = $("delete-form").querySelector("button[type=submit]");
+    submit.disabled = true;
+    const snap = await invoke("auth_delete_account", { password: $("delete-password").value });
+    submit.disabled = false;
+    if (snap.state === "signedOut") {
+      $("password-dialog").close();
+    } else {
+      $("delete-error").textContent = snap.error || "Не удалось удалить аккаунт";
+      $("delete-error").hidden = false;
+    }
+  });
   document.addEventListener("click", () => {
     $("menu").hidden = true;
     $("context-menu").hidden = true;
@@ -746,8 +848,23 @@ async function main() {
     if (i.id === state.selection) renderDetail();
   });
   await listen("record-level", (e) => {
+    if (!state.recording) return;
     recSeconds = e.payload.seconds;
+    if (e.payload.source && state.recordingSource !== e.payload.source) {
+      state.recordingSource = e.payload.source;
+      renderRecording();
+    }
+    $("rec-time").textContent = formatTimer(recSeconds);
     $("rec-level").style.width = `${Math.max(0, (e.payload.db + 80) / 80) * 100}%`;
+  });
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState !== "visible") return;
+    const s = await invoke("record_status").catch(() => null);
+    if (!s) return;
+    state.recording = s.recording;
+    state.recordingSource = s.recording ? s.source : null;
+    recSeconds = s.seconds;
+    renderRecording();
   });
   await listen("update", (e) => { state.update = e.payload; renderUpdate(); });
 

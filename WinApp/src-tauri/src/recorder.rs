@@ -45,6 +45,8 @@ impl Track {
 struct Active {
     stop: Arc<AtomicBool>,
     thread: JoinHandle<Result<Vec<(Vec<f32>, u32)>, String>>,
+    started: Instant,
+    source: String,
 }
 
 #[derive(Default)]
@@ -56,6 +58,15 @@ pub struct Recorder {
 struct Level {
     seconds: f64,
     db: f32,
+    source: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordStatus {
+    recording: bool,
+    seconds: f64,
+    source: String,
 }
 
 fn to_mono<'a, T: Copy + 'a>(data: &'a [T], channels: usize, conv: impl Fn(T) -> f32 + 'a) -> impl Iterator<Item = f32> + 'a {
@@ -110,19 +121,24 @@ fn open(device: &cpal::Device, loopback: bool, what: &str) -> Result<(cpal::Stre
 
 /// `source`: "mic" — микрофон, "system" — системный звук, "both" — оба, сведённые в одну дорожку.
 #[tauri::command]
-pub fn record_start(app: AppHandle, source: Option<String>) -> Result<(), String> {
+pub fn record_start(app: AppHandle, source: Option<String>) -> Result<RecordStatus, String> {
     let rec = app.state::<Recorder>();
     let mut active = rec.active.lock().unwrap();
-    if active.is_some() {
-        return Ok(());
+    if let Some(a) = active.as_ref() {
+        return Ok(RecordStatus {
+            recording: true,
+            seconds: a.started.elapsed().as_secs_f64(),
+            source: a.source.clone(),
+        });
     }
     let source = source.unwrap_or_else(|| "mic".into());
     let want_system = source == "system" || source == "both";
     let want_mic = source != "system";
     let stop = Arc::new(AtomicBool::new(false));
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<Instant, String>>();
     let stop2 = stop.clone();
     let app2 = app.clone();
+    let thread_source = source.clone();
     // Потоки cpal живут в своём потоке: Stream на Windows не Send.
     let thread = std::thread::spawn(move || -> Result<Vec<(Vec<f32>, u32)>, String> {
         let host = cpal::default_host();
@@ -146,13 +162,27 @@ pub fn record_start(app: AppHandle, source: Option<String>) -> Result<(), String
             let _ = ready_tx.send(Err(e.clone()));
             return Err(e);
         }
-        let _ = ready_tx.send(Ok(()));
         let started = Instant::now();
+        let _ = ready_tx.send(Ok(started));
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        }
         while !stop2.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(100));
             let pk = streams.iter().map(|(_, t)| std::mem::take(&mut *t.peak.lock().unwrap())).fold(0f32, f32::max);
             let db = if pk > 0.0 { 20.0 * pk.log10() } else { -80.0 };
-            let _ = app2.emit("record-level", Level { seconds: started.elapsed().as_secs_f64(), db: db.max(-80.0) });
+            let _ = app2.emit("record-level", Level {
+                seconds: started.elapsed().as_secs_f64(),
+                db: db.max(-80.0),
+                source: thread_source.clone(),
+            });
+        }
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS};
+            SetThreadExecutionState(ES_CONTINUOUS);
         }
         Ok(streams
             .into_iter()
@@ -163,9 +193,14 @@ pub fn record_start(app: AppHandle, source: Option<String>) -> Result<(), String
             .collect())
     });
     match ready_rx.recv() {
-        Ok(Ok(())) => {
-            *active = Some(Active { stop, thread });
-            Ok(())
+        Ok(Ok(started)) => {
+            let status = RecordStatus {
+                recording: true,
+                seconds: started.elapsed().as_secs_f64(),
+                source: source.clone(),
+            };
+            *active = Some(Active { stop, thread, started, source });
+            Ok(status)
         }
         Ok(Err(e)) => {
             let _ = thread.join();
@@ -184,6 +219,21 @@ fn mix(tracks: Vec<Vec<f32>>) -> Vec<f32> {
             if s.abs() <= 0.9 { s } else { s.signum() * (0.9 + 0.1 * ((s.abs() - 0.9) / 0.1).tanh()) }
         })
         .collect()
+}
+
+/// Текущее состояние для интерфейса после сворачивания или возвращения окна.
+#[tauri::command]
+pub fn record_status(app: AppHandle) -> RecordStatus {
+    let recorder = app.state::<Recorder>();
+    let active = recorder.active.lock().unwrap();
+    match active.as_ref() {
+        Some(a) => RecordStatus {
+            recording: true,
+            seconds: a.started.elapsed().as_secs_f64(),
+            source: a.source.clone(),
+        },
+        None => RecordStatus { recording: false, seconds: 0.0, source: "mic".into() },
+    }
 }
 
 /// Останавливает запись и возвращает путь к WAV (или null, если записи не было).

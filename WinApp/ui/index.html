@@ -68,7 +68,7 @@
   <section id="app" class="app" hidden>
     <header class="toolbar">
       <button id="btn-add" class="btn" title="Добавить аудио или видео (Ctrl+O)">
-        <span class="ico">＋</span> Добавить файлы
+        <span class="ico">＋</span> <span class="wide-label">Добавить файлы</span>
       </button>
       <button id="btn-record" class="btn" title="Записать с микрофона (Ctrl+R)">
         <span class="ico rec-dot"></span> <span id="btn-record-label">Записать</span>
@@ -78,7 +78,7 @@
         <option value="system">Системный звук</option>
         <option value="both">Система + микрофон</option>
       </select>
-      <div id="rec-indicator" class="rec-indicator" hidden>
+      <div id="rec-indicator" class="rec-indicator idle" aria-hidden="true">
         <span class="rec-dot live"></span>
         <span id="rec-time" class="mono">0:00</span>
         <div class="level"><div id="rec-level"></div></div>
@@ -88,7 +88,7 @@
       <select id="lang" title="Язык для следующих распознаваний">
         <option value="auto">Язык: авто</option>
       </select>
-      <button id="btn-all" class="btn" title="Поставить в очередь все нераспознанные файлы">Транскрибировать все</button>
+      <button id="btn-all" class="btn" title="Поставить в очередь все нераспознанные файлы"><span class="wide-label">Транскрибировать все</span><span class="compact-icon" aria-hidden="true">≣</span></button>
       <div class="menu-wrap">
         <button id="btn-menu" class="btn icon-only" title="Меню">⋯</button>
         <div id="menu" class="menu" hidden>
@@ -105,6 +105,14 @@
         <div id="list-empty" class="list-empty muted">Список пуст</div>
         <div id="busy-line" class="busy-line" hidden><div class="spinner small"></div><span id="busy-text"></span></div>
         <footer class="sidebar-footer">
+          <button id="account-box" class="account-box" hidden>
+            <span id="account-avatar" class="account-avatar">?</span>
+            <span class="account-meta">
+              <span id="account-email" class="account-email"></span>
+              <span id="account-provider" class="account-provider"></span>
+            </span>
+            <span class="account-chevron">›</span>
+          </button>
           <div>QaztribberLight <span class="app-version"></span></div>
           <div>Разработано ТОО Aidi-Lab</div>
           <a href="#" class="tg-link">Замечания и предложения: @nurlan_nursultan</a>
@@ -139,6 +147,41 @@
     <h3 id="dialog-title"></h3>
     <div id="dialog-text" class="dialog-text"></div>
     <div id="dialog-buttons" class="row end"></div>
+  </dialog>
+
+  <dialog id="account-dialog">
+    <h3>Учётная запись</h3>
+    <div class="account-details">
+      <div id="account-dialog-email" class="account-dialog-email"></div>
+      <div id="account-dialog-name" class="muted"></div>
+      <div id="account-dialog-provider" class="muted small"></div>
+      <div id="account-dialog-status" class="small"></div>
+    </div>
+    <div id="account-error" class="error-text" hidden></div>
+    <div id="account-google-wait" class="row" hidden>
+      <div class="spinner small"></div>
+      <span class="muted grow">Подтвердите вход в браузере…</span>
+      <button id="account-google-cancel" class="btn">Отмена</button>
+    </div>
+    <div class="dialog-text">Удаление необратимо: аккаунт и доступ к приложению будут удалены. Локальные записи и модель останутся на компьютере.</div>
+    <div class="row end">
+      <button id="account-delete" class="btn danger">Удалить аккаунт…</button>
+      <button id="account-signout" class="btn">Выйти</button>
+      <button id="account-close" class="btn primary">Готово</button>
+    </div>
+  </dialog>
+
+  <dialog id="password-dialog">
+    <h3>Подтвердите паролем</h3>
+    <form id="delete-form">
+      <p id="delete-email" class="muted"></p>
+      <input id="delete-password" type="password" placeholder="Пароль" autocomplete="current-password" required />
+      <div id="delete-error" class="error-text" hidden></div>
+      <div class="row end">
+        <button type="button" id="delete-cancel" class="btn">Отмена</button>
+        <button type="submit" class="btn primary">Удалить</button>
+      </div>
+    </form>
   </dialog>
 
   <script src="app.js"></script>

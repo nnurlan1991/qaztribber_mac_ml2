@@ -1,6 +1,6 @@
 [package]
 name = "qaztribber-light"
-version = "1.1.0"
+version = "1.1.4"
 description = "QaztribberLight: локальная расшифровка казахской и русской речи"
 authors = ["ТОО Aidi-Lab"]
 edition = "2021"
@@ -29,4 +29,4 @@ trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_Power"] }
