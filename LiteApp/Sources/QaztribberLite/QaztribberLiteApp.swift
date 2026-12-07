@@ -157,15 +157,23 @@ struct MainView: View {
             .keyboardShortcut("r")
             .help(model.isRecording ? "Остановить запись (⌘R)" : "Записать: \(model.recordSource.title.lowercased()) (⌘R)")
             if RecordSource.systemAvailable {
-                Picker("Режим записи", selection: Binding(
-                    get: { model.currentRecordSource },
-                    set: { model.recordSource = $0 }
-                )) {
-                    ForEach(RecordSource.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                Menu {
+                    ForEach(RecordSource.allCases) { source in
+                        Button {
+                            model.recordSource = source
+                        } label: {
+                            Label(source.title, systemImage: model.recordSource == source ? "checkmark" : source.icon)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: model.currentRecordSource.icon)
+                        Text(model.currentRecordSource.title).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                    }
+                    .frame(width: narrowToolbar ? 158 : (compactToolbar ? 176 : 190))
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: narrowToolbar ? 158 : (compactToolbar ? 176 : 190))
                 .disabled(model.isRecording)
                 .help("Режим записи: \(model.currentRecordSource.title)")
             } else {
