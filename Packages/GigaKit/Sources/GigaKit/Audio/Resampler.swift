@@ -1,36 +1,43 @@
 @preconcurrency import AVFoundation
+import Foundation
 
 /// Преобразует PCM-буферы любого формата во Float32 16 кГц моно через `AVAudioConverter`.
 public final class Resampler: @unchecked Sendable {
     public static let targetFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
-    private let converter: AVAudioConverter?
-    private let inputFormat: AVAudioFormat
+    private var converter: AVAudioConverter?
+    private var converterInputRate: Double = 0
+    private var didLogInvalidFormat = false
 
     public init(inputFormat: AVAudioFormat) throws {
-        self.inputFormat = inputFormat
-        let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inputFormat.sampleRate,
-                                 channels: 1, interleaved: false)!
-        if mono.sampleRate == Self.targetFormat.sampleRate {
-            converter = nil
-        } else {
-            guard let c = AVAudioConverter(from: mono, to: Self.targetFormat) else {
-                throw AudioError.unsupportedFormat("\(inputFormat)")
-            }
-            c.sampleRateConverterQuality = AVAudioQuality.max.rawValue
-            c.sampleRateConverterAlgorithm = AVSampleRateConverterAlgorithm_Mastering
-            converter = c
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+              let mono = Self.monoFormat(sampleRate: inputFormat.sampleRate) else {
+            throw AudioError.unsupportedFormat("\(inputFormat)")
+        }
+        if mono.sampleRate != Self.targetFormat.sampleRate {
+            converter = try Self.makeConverter(from: mono)
+            converterInputRate = mono.sampleRate
         }
     }
 
     /// Конвертирует один буфер. `final = true` сбрасывает остаток в конвертере.
     public func convert(_ buffer: AVAudioPCMBuffer, final: Bool = false) throws -> [Float] {
+        guard buffer.frameLength > 0 else { return [] }
         let source = try downmix(buffer)
-        guard let converter else {
-            return Array(UnsafeBufferPointer(start: source.floatChannelData![0], count: Int(source.frameLength)))
+        let rate = source.format.sampleRate
+        guard rate > 0, let samples = source.floatChannelData?[0] else {
+            throw invalidFormat(source.format)
         }
-        let ratio = Self.targetFormat.sampleRate / source.format.sampleRate
+        if rate == Self.targetFormat.sampleRate {
+            return Array(UnsafeBufferPointer(start: samples, count: Int(source.frameLength)))
+        }
+        if converter == nil || converterInputRate != rate {
+            converter = try Self.makeConverter(from: source.format)
+            converterInputRate = rate
+        }
+        guard let converter else { throw invalidFormat(source.format) }
+        let ratio = Self.targetFormat.sampleRate / rate
         let capacity = AVAudioFrameCount(Double(source.frameLength) * ratio) + 4096
         var result: [Float] = []
         var consumed = false
@@ -47,8 +54,8 @@ public final class Resampler: @unchecked Sendable {
                 return source
             }
             if let error { throw AudioError.decodeFailed(error.localizedDescription) }
-            if out.frameLength > 0 {
-                result.append(contentsOf: UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength)))
+            if out.frameLength > 0, let outSamples = out.floatChannelData?[0] {
+                result.append(contentsOf: UnsafeBufferPointer(start: outSamples, count: Int(out.frameLength)))
             }
             if status == .endOfStream || status == .inputRanDry || status == .error { break }
             if out.frameLength == 0 { break }
@@ -57,42 +64,66 @@ public final class Resampler: @unchecked Sendable {
         return result
     }
 
-    private var monoFormat: AVAudioFormat?
+    private static func monoFormat(sampleRate: Double) -> AVAudioFormat? {
+        guard sampleRate > 0 else { return nil }
+        return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate,
+                             channels: 1, interleaved: false)
+    }
+
+    private static func makeConverter(from format: AVAudioFormat) throws -> AVAudioConverter {
+        guard let converter = AVAudioConverter(from: format, to: targetFormat) else {
+            throw AudioError.unsupportedFormat("\(format)")
+        }
+        converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+        converter.sampleRateConverterAlgorithm = AVSampleRateConverterAlgorithm_Mastering
+        return converter
+    }
+
+    private func invalidFormat(_ format: AVAudioFormat) -> AudioError {
+        if !didLogInvalidFormat {
+            NSLog("Qaztribber: некорректный формат аудиобуфера: %@", String(describing: format))
+            didLogInvalidFormat = true
+        }
+        return AudioError.unsupportedFormat(String(describing: format))
+    }
 
     /// Сводит каналы к моно усреднением (как ffmpeg) в формате Float32 исходной частоты.
     private func downmix(_ buffer: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
         let fmt = buffer.format
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw invalidFormat(fmt) }
         if fmt.channelCount == 1 && fmt.commonFormat == .pcmFormatFloat32 && !fmt.isInterleaved {
             return buffer
         }
         // Сначала в Float32 неинтерливный с теми же каналами.
-        let floatFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: fmt.sampleRate,
-                                        channels: fmt.channelCount, interleaved: false)!
+        guard let floatFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: fmt.sampleRate,
+                                              channels: fmt.channelCount, interleaved: false) else {
+            throw invalidFormat(fmt)
+        }
         var floatBuffer = buffer
         if fmt != floatFormat {
             guard let c = AVAudioConverter(from: fmt, to: floatFormat),
                   let b = AVAudioPCMBuffer(pcmFormat: floatFormat, frameCapacity: buffer.frameLength) else {
-                throw AudioError.unsupportedFormat("\(fmt)")
+                throw invalidFormat(fmt)
             }
             try c.convert(to: b, from: buffer)
             floatBuffer = b
         }
         let channels = Int(floatFormat.channelCount)
         let frames = Int(floatBuffer.frameLength)
-        let mono = monoFormat ?? AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: fmt.sampleRate, channels: 1, interleaved: false)!
-        monoFormat = mono
-        guard let out = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(frames)) else {
-            throw AudioError.unsupportedFormat("\(fmt)")
+        guard let mono = Self.monoFormat(sampleRate: fmt.sampleRate),
+              let out = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(frames)),
+              let dst = out.floatChannelData?[0],
+              let src = floatBuffer.floatChannelData else {
+            throw invalidFormat(fmt)
         }
         out.frameLength = AVAudioFrameCount(frames)
-        let dst = out.floatChannelData![0]
-        let src = floatBuffer.floatChannelData!
         let scale = 1 / Float(channels)
         for i in 0..<frames {
             var sum: Float = 0
             for c in 0..<channels { sum += src[c][i] }
             dst[i] = sum * scale
         }
+        didLogInvalidFormat = false
         return out
     }
 }

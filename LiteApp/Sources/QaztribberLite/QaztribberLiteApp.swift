@@ -146,53 +146,28 @@ struct MainView: View {
             }
             .keyboardShortcut("o")
             .help("Добавить аудио или видео (⌘O)")
-            Button { model.toggleRecording() } label: {
-                if model.isRecording {
-                    adaptiveLabel("Остановить", systemImage: "stop.circle.fill", showTitle: !compactToolbar)
-                        .foregroundStyle(.red)
-                } else {
-                    adaptiveLabel("Записать", systemImage: "mic", showTitle: !compactToolbar)
-                }
-            }
-            .keyboardShortcut("r")
-            .help(model.isRecording ? "Остановить запись (⌘R)" : "Записать: \(model.recordSource.title.lowercased()) (⌘R)")
-            if RecordSource.systemAvailable {
-                Menu {
-                    ForEach(RecordSource.allCases) { source in
-                        Button {
-                            model.recordSource = source
-                        } label: {
-                            Label(source.title, systemImage: model.recordSource == source ? "checkmark" : source.icon)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: model.currentRecordSource.icon)
-                        Text(model.currentRecordSource.title).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                    }
-                    .frame(width: narrowToolbar ? 158 : (compactToolbar ? 176 : 190))
-                }
-                .disabled(model.isRecording)
-                .help("Режим записи: \(model.currentRecordSource.title)")
-            } else {
-                Label("Микрофон", systemImage: "mic")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .help("Режим записи: Микрофон")
-            }
             if model.isRecording {
-                HStack(spacing: 6) {
-                    Image(systemName: "record.circle.fill").foregroundStyle(.red)
-                    Text(formatTimer(model.recordSeconds))
-                        .monospacedDigit()
-                        .frame(minWidth: 42, alignment: .trailing)
-                    if !narrowToolbar {
-                        ProgressView(value: Double(model.recordLevel + 80), total: 80)
-                            .frame(width: compactToolbar ? 55 : 80)
+                recordingStatus
+                Button { model.toggleRecording() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "stop.fill")
+                        Text("Остановить")
                     }
                 }
-                .accessibilityLabel("Идёт запись: \(formatTimer(model.recordSeconds))")
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .keyboardShortcut("r")
+                .help("Остановить запись (⌘R)")
+            } else {
+                Button { model.toggleRecording() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "record.circle").foregroundStyle(.red)
+                        Text("Записать")
+                    }
+                }
+                .keyboardShortcut("r")
+                .help("Записать: \(model.recordSource.title.lowercased()) (⌘R)")
+                recordSourcePicker
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -208,6 +183,59 @@ struct MainView: View {
             }
             .disabled(model.pendingCount == 0)
             .help("Поставить в очередь все нераспознанные файлы")
+        }
+    }
+
+    private var recordingStatus: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "record.circle.fill").foregroundStyle(.red)
+            Text("Идёт запись").font(.callout.weight(.medium))
+            if !narrowToolbar {
+                Text(model.currentRecordSource.title)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Text(formatTimer(model.recordSeconds))
+                .monospacedDigit()
+                .frame(minWidth: 42, alignment: .trailing)
+            if !narrowToolbar {
+                ProgressView(value: Double(model.recordLevel + 80), total: 80)
+                    .frame(width: compactToolbar ? 50 : 70)
+                    .tint(model.recordLevel > -6 ? .red : .green)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.red.opacity(0.12), in: Capsule())
+        .fixedSize()
+        .help("Идёт запись: \(model.currentRecordSource.title)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Идёт запись: \(formatTimer(model.recordSeconds)), источник: \(model.currentRecordSource.title)")
+    }
+
+    @ViewBuilder private var recordSourcePicker: some View {
+        if RecordSource.systemAvailable {
+            Menu {
+                ForEach(RecordSource.allCases) { source in
+                    Button {
+                        model.recordSource = source
+                    } label: {
+                        Label(source.title, systemImage: model.recordSource == source ? "checkmark" : source.icon)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: model.currentRecordSource.icon)
+                    Text(model.currentRecordSource.title).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                .frame(width: narrowToolbar ? 158 : (compactToolbar ? 176 : 190))
+            }
+            .help("Режим записи: \(model.currentRecordSource.title)")
+        } else {
+            Label("Микрофон", systemImage: "mic")
+                .font(.caption).foregroundStyle(.secondary)
+                .help("Режим записи: Микрофон")
         }
     }
 }
