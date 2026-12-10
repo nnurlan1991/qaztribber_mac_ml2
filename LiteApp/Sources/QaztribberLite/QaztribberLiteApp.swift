@@ -202,6 +202,10 @@ struct MainView: View {
                     .frame(width: compactToolbar ? 50 : 70)
                     .tint(model.recordLevel > -6 ? .red : .green)
             }
+            if model.systemSilent {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                    .help("Системный звук не поступает: проверьте, что звук совещания играет через устройство вывода по умолчанию")
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)

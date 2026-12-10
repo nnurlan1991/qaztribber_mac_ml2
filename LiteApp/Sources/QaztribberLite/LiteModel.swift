@@ -113,6 +113,9 @@ final class LiteModel: ObservableObject {
     @Published private(set) var isRecording = false
     @Published private(set) var recordingSource: RecordSource?
     @Published var recordLevel: Float = -80
+    /// Системный звук не поступает в запись (совещание ещё не началось или играет не через
+    /// устройство вывода по умолчанию) — показываем подсказку в строке записи.
+    @Published private(set) var systemSilent = false
     @Published private(set) var recordSeconds: Double = 0
     @Published var recordSource: RecordSource =
         RecordSource(rawValue: UserDefaults.standard.string(forKey: "recordSource") ?? "") ?? .mic {
@@ -135,6 +138,7 @@ final class LiteModel: ObservableObject {
     private var system: AnyObject? // SystemAudioStream (macOS 14.2+)
     private var recordTasks: [Task<Void, Never>] = []
     private var recordLevels: [Int: Float] = [:]
+    private var systemEverLoud = false
     private var recordTimer: Timer?
     private var recordStartedAt: TimeInterval?
     private var recordingActivity: NSObjectProtocol?
@@ -404,8 +408,12 @@ final class LiteModel: ObservableObject {
                 items[j].progress = 1
                 items[j].finishedAt = Date()
                 let took = Date().timeIntervalSince(items[j].startedAt ?? Date())
-                setStage(id, String(format: "Готово за %@ (в %.0f раз быстрее записи)", formatDuration(took),
-                                    result.duration / max(took, 0.1)))
+                if result.heads.values.allSatisfy({ $0.segments.isEmpty }) {
+                    setStage(id, "Готово: речь в записи не найдена")
+                } else {
+                    setStage(id, String(format: "Готово за %@ (в %.0f раз быстрее записи)", formatDuration(took),
+                                        result.duration / max(took, 0.1)))
+                }
             }
             NSLog("Qaztribber: готово %@, %.1f с аудио", url.lastPathComponent, result.duration)
         } catch is CancellationError {
@@ -474,6 +482,8 @@ final class LiteModel: ObservableObject {
             recordLevels = [:]
             recordSeconds = 0
             recordLevel = -80
+            systemSilent = false
+            systemEverLoud = false
             recordingSource = source
             recordStartedAt = ProcessInfo.processInfo.systemUptime
             isRecording = true
@@ -486,6 +496,9 @@ final class LiteModel: ObservableObject {
                     for await packet in stream {
                         guard let self else { return }
                         self.recordLevels[index] = packet.levelDB
+                        if index == 0, self.recordingSource != .mic, packet.levelDB > -79 {
+                            self.systemEverLoud = true
+                        }
                         self.recordLevel = self.recordLevels.values.max() ?? -80
                     }
                 })
@@ -508,12 +521,16 @@ final class LiteModel: ObservableObject {
     func refreshRecordingClock() {
         guard isRecording, let started = recordStartedAt else { return }
         recordSeconds = max(0, ProcessInfo.processInfo.systemUptime - started)
+        // Индекс 0 — системная дорожка (см. stopStreams): если за 15 с ни одного звука,
+        // скорее всего совещание ещё не идёт или играет не через устройство по умолчанию.
+        systemSilent = currentRecordSource != .mic && !systemEverLoud && recordSeconds > 15
     }
 
     private func endRecordingSession() {
         recordTimer?.invalidate()
         recordTimer = nil
         recordStartedAt = nil
+        systemSilent = false
         if let recordingActivity {
             ProcessInfo.processInfo.endActivity(recordingActivity)
             self.recordingActivity = nil
